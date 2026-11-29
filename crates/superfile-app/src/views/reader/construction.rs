@@ -167,6 +167,7 @@ impl Reader {
     ) -> Self {
         let path = page.path.clone();
         let snapshot = page.fingerprint();
+        let can_visualize = page.total <= superfile_services::limits::JSON_INPUT_BYTES as u64;
         let view = cx.new(|cx| paged::PagedReader::new(page, window, cx));
         let edit = view
             .read(cx)
@@ -185,8 +186,7 @@ impl Reader {
                 active,
             )
         });
-        let structured_controls = presentation
-            .structured
+        let structured_controls = (presentation.structured && can_visualize)
             .then(|| cx.new(|_| json_format::JsonFormat::new(path.clone(), None)));
         let mut reader = Self {
             active: std::cell::Cell::new(None),

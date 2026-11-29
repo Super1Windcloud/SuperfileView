@@ -7,6 +7,9 @@ use gpui_kit::{
 use std::ops::Range;
 use superfile_services::paged::{PageSource, TextPage};
 
+mod continuous;
+use continuous::ContinuousPages;
+
 type PreviewAction = std::rc::Rc<dyn Fn(&mut App)>;
 
 /// Virtual rows contain slices into one buffer, not one allocation per line.
@@ -29,6 +32,7 @@ pub(super) struct PagedReader {
     task: Option<Task<()>>,
     error: Option<String>,
     scroll: UniformListScrollHandle,
+    continuous: Option<ContinuousPages>,
 }
 impl PagedReader {
     pub fn new(page: TextPage, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -51,7 +55,12 @@ impl PagedReader {
                 .find
                 .update(cx, |find, cx| find.current_page(window, cx));
         }
-        Self::with_editor(page, source_editor)
+        let continuous = source_editor.is_some() && (page.more || page.start > 0);
+        let mut reader = Self::with_editor(page, source_editor);
+        if continuous {
+            reader.continuous = Some(ContinuousPages::default());
+        }
+        reader
     }
     pub fn readonly(page: TextPage) -> Self {
         Self::with_editor(page, None)
@@ -85,6 +94,7 @@ impl PagedReader {
             task: None,
             error: None,
             scroll: UniformListScrollHandle::new(),
+            continuous: None,
         };
         reader.account();
         reader
@@ -111,7 +121,7 @@ impl PagedReader {
         self.resume_scroll.y *= ratio;
     }
     fn account(&mut self) {
-        if self.source_editor.is_some() {
+        if self.continuous.is_none() && self.source_editor.is_some() {
             self.page.memory = None;
         }
         self.memory.resize(if self.page.memory.is_some() {
@@ -123,9 +133,10 @@ impl PagedReader {
         });
     }
     pub fn suspend(&mut self) {
-        if self.source_editor.is_some() || self.suspended {
+        if self.active_source_editor().is_some() || self.suspended {
             return;
         }
+        self.keep_visible_page();
         if !self.page.rows.is_empty() {
             self.resume_scroll = self.scroll.0.borrow().base_handle.offset();
         }
@@ -144,6 +155,9 @@ impl PagedReader {
         self.suspended = false;
         let source = self.page.source.clone();
         let start = self.page.start;
+        let end = self.page.end;
+        let continuous = self.continuous.is_some();
+        let exact = self.continuous.as_ref().is_some_and(|pages| !pages.restart);
         let expanded = self.expanded;
         let stamp = (self.page.total, self.page.modified, self.page.identity);
         let (cancel, guard) = superfile_services::work::Cancellation::task();
@@ -153,7 +167,11 @@ impl PagedReader {
             Priority::Interactive,
             cancel,
             move |cancel| {
-                let page = source.read_cancellable(start, expanded, cancel)?;
+                let page = if exact {
+                    source.read_segment_cancellable(start..end, cancel)?
+                } else {
+                    source.read_cancellable(start, expanded, cancel)?
+                };
                 anyhow::ensure!(
                     page.source.is_generated()
                         || (page.total, page.modified, page.identity) == stamp,
@@ -170,6 +188,9 @@ impl PagedReader {
                 match result {
                     Ok(page) => {
                         view.page = page;
+                        if let Some(pages) = &mut view.continuous {
+                            pages.restart = false;
+                        }
                         view.error = None;
                         view.scroll
                             .0
@@ -177,7 +198,10 @@ impl PagedReader {
                             .base_handle
                             .set_offset(view.resume_scroll);
                     }
-                    Err(error) => view.error = Some(format!("{error:#}")),
+                    Err(error) => {
+                        view.suspended = continuous;
+                        view.error = Some(format!("{error:#}"));
+                    }
                 }
                 view.account();
                 cx.notify();
@@ -193,12 +217,18 @@ impl PagedReader {
         self.revision
     }
 
+    pub(super) fn active_source_editor(&self) -> Option<&super::source::SourceReader> {
+        self.source_editor
+            .as_ref()
+            .filter(|_| self.continuous.is_none())
+    }
+
     pub(super) fn text_region(&self) -> Option<superfile_services::text_statistics::TextRegion> {
         superfile_services::text_statistics::TextRegion::from_page(&self.page)
     }
 
     pub fn refresh_request(&self) -> Option<superfile_services::paged::PageRefresh> {
-        self.source_editor.as_ref()?;
+        self.active_source_editor()?;
         Some(superfile_services::paged::PageRefresh {
             source: self.page.source.clone(),
             start: self.page.start,
@@ -220,7 +250,7 @@ impl PagedReader {
     }
 
     pub(super) fn edit_snapshot(&self) -> Option<superfile_services::paged::PageEdit> {
-        self.source_editor.as_ref()?;
+        self.active_source_editor()?;
         Some(superfile_services::paged::PageEdit {
             path: self.page.path.clone(),
             start: self.page.start,
@@ -403,6 +433,9 @@ impl Render for PagedReader {
         let scale = f32::from(font_size) / f32::from(base_size);
         self.set_text_scale(scale);
         let row_height = px(22.) * scale;
+        if self.continuous.is_some() {
+            return self.render_continuous(font_size, row_height, cx);
+        }
         v_flex()
             .relative()
             .size_full()
@@ -428,14 +461,12 @@ impl Render for PagedReader {
                                 if i >= v.page.rows.len() {
                                     return div().h(row_height);
                                 }
-                                div()
-                                    .h(row_height)
-                                    .px_3()
-                                    .text_size(font_size)
-                                    .font_family("Menlo")
-                                    .whitespace_nowrap()
-                                    .text_color(super::editor_ink(cx))
-                                    .child(v.page.text[v.page.rows[i].clone()].to_owned())
+                                text_row(
+                                    &v.page.text[v.page.rows[i].clone()],
+                                    row_height,
+                                    font_size,
+                                    cx,
+                                )
                             })
                             .collect()
                     }),
@@ -505,6 +536,19 @@ impl Render for PagedReader {
                             })),
                         )
                     })
+                    .when(
+                        self.source_editor.is_some() && (self.page.more || self.page.start > 0),
+                        |bar| {
+                            bar.child(
+                                Button::new("return-to-continuous-scroll")
+                                    .label(superfile_services::locale::tr("Continuous scroll"))
+                                    .disabled(busy)
+                                    .on_click(
+                                        cx.listener(|view, _, _, cx| view.return_to_continuous(cx)),
+                                    ),
+                            )
+                        },
+                    )
                     .when(self.report_source.is_some(), |bar| {
                         bar.child(
                             Button::new("page-raw")
@@ -557,7 +601,19 @@ impl Render for PagedReader {
                 self.controls_bottom,
                 cx,
             ))
+            .into_any_element()
     }
+}
+
+fn text_row(text: &str, row_height: Pixels, font_size: Pixels, cx: &App) -> Div {
+    div()
+        .h(row_height)
+        .px_3()
+        .text_size(font_size)
+        .font_family("Menlo")
+        .whitespace_nowrap()
+        .text_color(super::editor_ink(cx))
+        .child(text.to_owned())
 }
 
 #[cfg(test)]

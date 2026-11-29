@@ -48,6 +48,26 @@ impl PageSource {
     ) -> Result<TextPage> {
         read_source_cancellable(self.clone(), start, expanded, cancel)
     }
+
+    pub fn read_segment_cancellable(
+        &self,
+        range: std::ops::Range<u64>,
+        cancel: &crate::work::Cancellation,
+    ) -> Result<TextPage> {
+        let page = read_source_with_pool(
+            self.clone(),
+            range.start,
+            range.end.saturating_sub(range.start) > PAGE_BYTES,
+            Some(range.end),
+            cancel,
+            crate::resources::pool(),
+        )?;
+        ensure!(
+            page.end == range.end,
+            "Cannot restore the full text segment"
+        );
+        Ok(page)
+    }
 }
 
 pub struct TextPage {
@@ -165,12 +185,13 @@ fn read_source_cancellable(
     all: bool,
     cancel: &crate::work::Cancellation,
 ) -> Result<TextPage> {
-    read_source_with_pool(source, start, all, cancel, crate::resources::pool())
+    read_source_with_pool(source, start, all, None, cancel, crate::resources::pool())
 }
 fn read_source_with_pool(
     source: PageSource,
     start: u64,
     all: bool,
+    end: Option<u64>,
     cancel: &crate::work::Cancellation,
     pool: &crate::resources::ResourcePool,
 ) -> Result<TextPage> {
@@ -220,7 +241,7 @@ fn read_source_with_pool(
     const HEX_INPUT: u64 = 16;
     const HEX_OUTPUT: u64 = 84;
     const ROW_BYTES: u64 = std::mem::size_of::<std::ops::Range<usize>>() as u64;
-    let requested = limit.min(total - start);
+    let requested = limit.min(end.unwrap_or(total).min(total).saturating_sub(start));
     let desired = if requested == 0 {
         0
     } else if source.binary {
@@ -621,9 +642,15 @@ mod budget_tests {
         let mut start = 0;
         let mut reconstructed = String::new();
         loop {
-            let page =
-                read_source_with_pool(source.clone(), start, true, &Cancellation::default(), &pool)
-                    .unwrap();
+            let page = read_source_with_pool(
+                source.clone(),
+                start,
+                true,
+                None,
+                &Cancellation::default(),
+                &pool,
+            )
+            .unwrap();
             assert!(page.end > start);
             assert!(pool.snapshot().working_bytes <= 136);
             for range in &page.rows {
@@ -651,6 +678,7 @@ mod budget_tests {
                 source.clone(),
                 index as u64,
                 false,
+                None,
                 &Cancellation::default(),
                 &pool,
             )
@@ -659,10 +687,16 @@ mod budget_tests {
             assert!(page.text.starts_with(&format!("{index:016x}  {byte:02x} ")));
             assert_eq!(page.rows.len(), 1);
             assert!(pool.snapshot().working_bytes <= 101);
-            let error =
-                read_source_with_pool(source.clone(), 0, false, &Cancellation::default(), &pool)
-                    .err()
-                    .unwrap();
+            let error = read_source_with_pool(
+                source.clone(),
+                0,
+                false,
+                None,
+                &Cancellation::default(),
+                &pool,
+            )
+            .err()
+            .unwrap();
             assert!(error.is::<crate::resources::WorkingPressure>());
         }
         assert_eq!(pool.snapshot().working_bytes, 0);
@@ -675,13 +709,20 @@ mod budget_tests {
         let pool = ResourcePool::with_budgets(0, 1024);
         let source = source(file.path(), false);
         assert!(
-            read_source_with_pool(source.clone(), 0, false, &Cancellation::default(), &pool)
-                .is_err()
+            read_source_with_pool(
+                source.clone(),
+                0,
+                false,
+                None,
+                &Cancellation::default(),
+                &pool
+            )
+            .is_err()
         );
         assert_eq!(pool.snapshot().working_bytes, 0);
         let (cancel, owner) = Cancellation::task();
         drop(owner);
-        assert!(read_source_with_pool(source, 0, false, &cancel, &pool).is_err());
+        assert!(read_source_with_pool(source, 0, false, None, &cancel, &pool).is_err());
         assert_eq!(pool.snapshot().working_bytes, 0);
     }
 
@@ -694,6 +735,7 @@ mod budget_tests {
                 source(file.path(), binary),
                 0,
                 false,
+                None,
                 &Cancellation::default(),
                 &pool,
             )

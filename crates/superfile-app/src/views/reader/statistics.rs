@@ -253,6 +253,7 @@ impl FileStatistics {
 
     fn refresh(&mut self, debounce: bool, cx: &mut Context<Self>) {
         let Some(source) = &self.source else { return };
+        let mut browsing = false;
         let paged = match source {
             Source::Buffer(_) => None,
             Source::Page(page, _) => {
@@ -260,10 +261,9 @@ impl FileStatistics {
                 let Some(region) = page.text_region() else {
                     return;
                 };
-                let dirty = page
-                    .source_editor
-                    .as_ref()
-                    .is_some_and(|source| source.is_dirty());
+                let editor = page.active_source_editor();
+                browsing = editor.is_none();
+                let dirty = editor.is_some_and(|source| source.is_dirty());
                 if !dirty
                     && self
                         .clean_file
@@ -303,6 +303,9 @@ impl FileStatistics {
                 Priority::Background,
                 cancel,
                 move |cancel| {
+                    if let Some(region) = paged.as_ref().filter(|_| browsing) {
+                        return Ok((region.count_file(cancel)?, None));
+                    }
                     let surrounding = match (cached, &paged) {
                         (Some(stats), _) => stats,
                         (None, Some(region)) => region.count_surrounding(cancel)?,

@@ -665,6 +665,8 @@ mod tests {
             );
             let editor = view.read(cx).active_reader().unwrap().editor().unwrap();
             window.render_frame(cx);
+            window.click("edit-current-text-page", cx);
+            window.render_frame(cx);
             window.click(("input", editor.entity_id()), cx);
             window.press("secondary-a", cx);
             window.input("word\n更", cx);

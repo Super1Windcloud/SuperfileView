@@ -142,6 +142,16 @@ impl TextRegion {
         self.verify(&File::open(&self.path)?)?;
         Ok(SurroundingText { before, after })
     }
+
+    pub fn count_file(&self, cancel: &Cancellation) -> Result<TextStatistics> {
+        Self {
+            start: 0,
+            end: 0,
+            ..self.clone()
+        }
+        .count_surrounding(cancel)?
+        .count(std::iter::empty(), cancel)
+    }
 }
 
 fn read_summary(mut reader: impl Read, cancel: &Cancellation) -> Result<Summary> {
