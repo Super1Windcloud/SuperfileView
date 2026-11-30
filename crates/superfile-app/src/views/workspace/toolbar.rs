@@ -376,6 +376,33 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn editor_font_picker_and_import_are_reachable_from_settings(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.show_settings(window, cx));
+            window.render_frame(cx);
+            assert!(
+                window
+                    .within("settings-editor-font")
+                    .find("input")
+                    .visible()
+            );
+            assert_eq!(
+                window.find("import-editor-font").label(),
+                Some(tr("Import Font…").as_str())
+            );
+            window.within("settings-editor-font").click("input", cx);
+            assert!(
+                window
+                    .within("settings-editor-font")
+                    .try_find("input")
+                    .is_some()
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn settings_icon_theme_picker_exposes_the_default_and_legacy_themes(cx: &mut TestAppContext) {
         let (handle, view) = open(cx);
         cx.update_window(handle, |_, window, cx| {

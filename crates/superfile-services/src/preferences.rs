@@ -302,6 +302,27 @@ fn save_file_icon_theme_in(db: &rusqlite::Connection, theme: FileIconTheme) -> R
     set_setting(db, FileIconTheme::KEY, theme.setting())
 }
 
+const EDITOR_FONT_FAMILY_KEY: &str = "editor-font-family";
+
+pub fn editor_font_family() -> Option<String> {
+    storage::open()
+        .and_then(|db| editor_font_family_in(&db))
+        .ok()
+        .flatten()
+}
+
+fn editor_font_family_in(db: &rusqlite::Connection) -> Result<Option<String>> {
+    Ok(setting(db, EDITOR_FONT_FAMILY_KEY)?.filter(|family| !family.is_empty()))
+}
+
+pub fn save_editor_font_family(family: Option<&str>) -> Result<()> {
+    save_editor_font_family_in(&storage::open()?, family)
+}
+
+fn save_editor_font_family_in(db: &rusqlite::Connection, family: Option<&str>) -> Result<()> {
+    set_setting(db, EDITOR_FONT_FAMILY_KEY, family.unwrap_or_default())
+}
+
 #[cfg(test)]
 mod file_icon_theme_tests {
     use super::*;
@@ -567,6 +588,24 @@ mod shortcut_tests {
 #[cfg(test)]
 mod reader_font_tests {
     use super::*;
+
+    #[test]
+    fn editor_font_and_reset_survive_reopening() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = storage::open_at(directory.path()).unwrap();
+        assert_eq!(editor_font_family_in(&db).unwrap(), None);
+        save_editor_font_family_in(&db, Some("JetBrains Mono")).unwrap();
+        drop(db);
+        let db = storage::open_at(directory.path()).unwrap();
+        assert_eq!(
+            editor_font_family_in(&db).unwrap().as_deref(),
+            Some("JetBrains Mono")
+        );
+        save_editor_font_family_in(&db, None).unwrap();
+        drop(db);
+        let db = storage::open_at(directory.path()).unwrap();
+        assert_eq!(editor_font_family_in(&db).unwrap(), None);
+    }
 
     #[test]
     fn reader_font_offset_and_reset_survive_reopening() {

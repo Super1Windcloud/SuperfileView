@@ -26,6 +26,7 @@ pub(super) struct JsonColors {
 pub(super) struct JsonView {
     host: ReaderHost,
     colors: fn(&App) -> JsonColors,
+    font: fn(&App) -> SharedString,
     show_detail: fn(String, String, &mut Window, &mut App),
     auto_expand_children: usize,
     pub(super) initialized: bool,
@@ -45,10 +46,12 @@ impl JsonView {
         auto_expand_children: usize,
         show_detail: fn(String, String, &mut Window, &mut App),
         colors: fn(&App) -> JsonColors,
+        font: fn(&App) -> SharedString,
     ) -> Self {
         Self {
             host,
             colors,
+            font,
             show_detail,
             auto_expand_children,
             fold_memory: None,
@@ -183,7 +186,7 @@ impl Render for JsonView {
                                 .items_center()
                                 .gap_2()
                                 .h(px(32.) * scale)
-                                .font_family("Menlo")
+                                .font_family((v.font)(cx))
                                 .text_color(colors.foreground)
                                 .when(row % 2 == 1, |row| row.bg(colors.foreground.opacity(0.025)))
                                 .pl(px(12. + depth.min(20) as f32 * 16.))
@@ -269,7 +272,13 @@ mod tests {
             action: |_, _, _| {},
             font_size: |size, _| size,
         };
-        let mut view = JsonView::new(host, 8, |_, _, _, _| {}, |_| Default::default());
+        let mut view = JsonView::new(
+            host,
+            8,
+            |_, _, _, _| {},
+            |_| Default::default(),
+            |_| "Menlo".into(),
+        );
         let mut nodes = TreeBuilder::new(&pool);
         nodes
             .push("$", "$", "object", None, "object", None)

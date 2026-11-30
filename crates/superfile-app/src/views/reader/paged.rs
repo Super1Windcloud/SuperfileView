@@ -643,7 +643,7 @@ pub(super) fn text_row(text: &str, row_height: Pixels, font_size: Pixels, cx: &A
         .h(row_height)
         .px_3()
         .text_size(font_size)
-        .font_family("Menlo")
+        .font_family(crate::app::editor_font::family(cx))
         .whitespace_nowrap()
         .text_color(super::editor_ink(cx))
         .child(text.to_owned())

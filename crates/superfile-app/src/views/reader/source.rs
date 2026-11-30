@@ -189,7 +189,6 @@ impl SourceReader {
         });
         let content = gpui_kit::component::h_flex()
             .size_full()
-            .font_family("Menlo")
             .text_size(px(13.))
             .line_height(px(20.))
             .min_w_0()

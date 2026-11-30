@@ -9,6 +9,7 @@ pub(crate) mod diagram_engine;
 pub(crate) mod diagram_palette;
 pub(crate) mod document_session;
 pub(crate) mod edit_session;
+pub(crate) mod editor_font;
 pub(crate) mod file_icon_theme;
 #[cfg(target_os = "macos")]
 mod icon;
@@ -439,6 +440,11 @@ pub fn run() -> Result<()> {
     let reader_font_offset = superfile_services::preferences::reader_font_offset();
     let appearance = superfile_services::preferences::appearance();
     let file_icon_theme = superfile_services::preferences::file_icon_theme();
+    let editor_font = superfile_services::preferences::editor_font_family();
+    let imported_fonts = superfile_services::editor_fonts::load().unwrap_or_else(|error| {
+        log::warn!("Cannot load imported editor fonts: {error:#}");
+        Vec::new()
+    });
     let theme_preferences = superfile_services::preferences::theme_preferences();
     let code_themes = superfile_services::code_themes::load().unwrap_or_else(|error| {
         log::warn!("Cannot load code themes: {error:#}");
@@ -496,6 +502,7 @@ pub fn run() -> Result<()> {
         theme::init(theme_preferences, theme_scheme, cx);
         code_theme::init(code_themes, cx);
         file_icon_theme::init(file_icon_theme, cx);
+        editor_font::init(editor_font, imported_fonts, cx);
         apply_appearance(appearance, cx);
         cx.set_global(AppearanceSaveTask::default());
         cx.set_global(WorkspaceSaveTask::default());
@@ -532,6 +539,7 @@ pub fn run() -> Result<()> {
             let text_zoom_write = text_zoom::take_write(cx);
             let shortcut_write = shortcuts::take_write(cx);
             let file_icon_theme_write = file_icon_theme::take_write(cx);
+            let editor_font_write = editor_font::take_write(cx);
             let recovery = recovery::shutdown(cx);
             let pending = cx.global_mut::<ExplorerSaveTask>().0.take();
             let workspace = cx.global_mut::<WorkspaceSaveTask>().0.take();
@@ -557,6 +565,9 @@ pub fn run() -> Result<()> {
                     write.await;
                 }
                 if let Some(write) = file_icon_theme_write {
+                    write.await;
+                }
+                if let Some(write) = editor_font_write {
                     write.await;
                 }
                 for write in reader_writes {

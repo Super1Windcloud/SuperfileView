@@ -279,6 +279,13 @@ impl Workspace {
                                 .child(row("Color scheme", "", color_scheme))
                                 .child(divider())
                                 .child(row("Code Theme", "", code_theme))
+                                .children(self.editor_font_picker.as_ref().map(|picker| {
+                                    v_flex().child(divider()).child(row(
+                                        "Editor font",
+                                        "Choose a system font or import a .ttf or .otf file.",
+                                        picker.clone().into_any_element(),
+                                    ))
+                                }))
                                 .child(divider())
                                 .child(row("File Icon Theme", "", file_icons))
                                 .child(divider())

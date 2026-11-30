@@ -1,5 +1,6 @@
 mod application_menu;
 mod editing;
+mod editor_font_picker;
 mod file_operations;
 mod gestures;
 mod header;
@@ -88,6 +89,7 @@ pub struct Workspace {
     history_swipe: Option<gestures::HistorySwipe>,
     search: Entity<InputState>,
     accent_color: Entity<ColorPickerState>,
+    editor_font_picker: Option<Entity<editor_font_picker::EditorFontPicker>>,
     _accent_subscription: Subscription,
     sidebar_visible: bool,
     sidebar_ratio: f32,
@@ -271,6 +273,9 @@ impl Workspace {
     }
 
     pub(crate) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_font_picker.get_or_insert_with(|| {
+            cx.new(|cx| editor_font_picker::EditorFontPicker::new(window, cx))
+        });
         superfile_services::telemetry::track("settings_opened", []);
         self.integrations.update(cx, |view, cx| view.reload(cx));
         self.open_or_activate_tab(
@@ -395,6 +400,7 @@ impl Workspace {
             watch_scan_task: None,
             search,
             accent_color,
+            editor_font_picker: None,
             _accent_subscription: accent_subscription,
             results: Vec::new(),
             search_offset: 0,

@@ -40,6 +40,7 @@ impl JsonTree {
                             null: palette.color("syntax.constant.builtin"),
                         }
                     },
+                    crate::app::editor_font::family,
                 )
             }),
             suspended: false,

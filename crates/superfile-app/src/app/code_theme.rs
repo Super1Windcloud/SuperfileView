@@ -286,6 +286,7 @@ pub(crate) fn editor(
     palette: Option<Arc<Palette>>,
     cx: &App,
 ) -> AnyElement {
+    let editor = editor.font_family(super::editor_font::family(cx));
     match palette {
         None => editor.into_any_element(),
         Some(palette) => {

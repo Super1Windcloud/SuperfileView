@@ -9,6 +9,7 @@ pub mod csv;
 pub mod diagnostics;
 pub mod documents;
 pub mod drafts;
+pub mod editor_fonts;
 pub mod executables;
 pub mod file_associations;
 pub mod files;
