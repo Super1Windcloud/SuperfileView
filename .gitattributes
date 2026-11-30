@@ -12,5 +12,6 @@
 *.hdr binary
 *.pdf binary
 *.wasm binary
+*.svgpack binary
 *.sqlite3 binary
 *.db binary

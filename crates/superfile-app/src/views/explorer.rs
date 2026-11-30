@@ -1035,6 +1035,11 @@ impl Explorer {
                                             },
                                         ),
                                 )
+                                .children(if row.entry.is_dir {
+                                    super::file_icons::folder_icon(&row.entry.path, expanded, cx)
+                                } else {
+                                    None
+                                })
                                 .child(
                                     div()
                                         .id(row.element_id(if sticky {

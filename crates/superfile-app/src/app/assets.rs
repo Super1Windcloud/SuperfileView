@@ -1,3 +1,4 @@
+use super::atom_material_icons;
 use gpui_kit::{AssetSource, SharedString};
 use std::borrow::Cow;
 
@@ -76,6 +77,17 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(name) = path.strip_prefix(atom_material_icons::PREFIX) {
+            let icon = name
+                .strip_suffix(".svg")
+                .and_then(|name| atom_material_icons::theme().svg(name));
+            let bytes = if name == "LICENSE" {
+                Some(atom_material_icons::LICENSE)
+            } else {
+                icon
+            };
+            return Ok(bytes.map(Cow::Borrowed));
+        }
         if path.starts_with("file-icons/") {
             let bytes = match file_icons::ASSETS.binary_search_by(|entry| entry.0.cmp(path)) {
                 Ok(index) => file_icons::ASSETS[index].1,
@@ -144,6 +156,21 @@ impl AssetSource for Assets {
                 .filter(|(name, _)| name.starts_with(path))
                 .map(|(name, _)| SharedString::from(*name)),
         );
+        if path.starts_with(atom_material_icons::PREFIX)
+            || atom_material_icons::PREFIX.starts_with(path)
+        {
+            assets.extend(
+                atom_material_icons::theme()
+                    .asset_names()
+                    .map(|name| format!("{}{name}.svg", atom_material_icons::PREFIX))
+                    .chain(std::iter::once(format!(
+                        "{}LICENSE",
+                        atom_material_icons::PREFIX
+                    )))
+                    .filter(|name| name.starts_with(path))
+                    .map(SharedString::from),
+            );
+        }
         if "branding/superfile.png".starts_with(path) {
             assets.push("branding/superfile.png".into());
         }

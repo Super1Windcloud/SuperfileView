@@ -376,6 +376,29 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn settings_icon_theme_picker_exposes_the_default_and_legacy_themes(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.show_settings(window, cx));
+            window.render_frame(cx);
+            let picker = "settings-file-icon-theme";
+            let label = format!("{}: {}", tr("File Icon Theme"), tr("Atom Material Icons"));
+            assert_eq!(window.find(picker).label(), Some(label.as_str()));
+            window.click(picker, cx);
+            let menu = window.within("popup-menu");
+            assert_eq!(
+                menu.find(0).label(),
+                Some(tr("Atom Material Icons").as_str())
+            );
+            assert_eq!(
+                menu.find(1).label(),
+                Some(tr("Material Icon Theme").as_str())
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn menu_switches_views_without_replacing_edits_or_leaving_focus_in_hidden_source(
         cx: &mut TestAppContext,
     ) {

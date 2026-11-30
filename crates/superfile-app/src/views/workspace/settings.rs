@@ -11,11 +11,12 @@ use gpui_kit::{
     },
     *,
 };
-use superfile_services::preferences::Appearance;
+use superfile_services::preferences::{Appearance, FileIconTheme};
 
 #[derive(Clone, Copy)]
 enum PreferenceChoice {
     Theme(Appearance),
+    FileIcons(FileIconTheme),
     Language(&'static str),
 }
 
@@ -52,6 +53,9 @@ fn preference_picker(
                     PopupMenuItem::new(superfile_services::locale::tr(label)).on_click(
                         move |_, _, cx| match choice {
                             PreferenceChoice::Theme(mode) => crate::app::set_appearance(mode, cx),
+                            PreferenceChoice::FileIcons(theme) => {
+                                crate::app::file_icon_theme::select(theme, cx)
+                            }
                             PreferenceChoice::Language(language) => {
                                 crate::app::change_language(language, cx)
                             }
@@ -110,6 +114,25 @@ impl Workspace {
                 (PreferenceChoice::Theme(Appearance::System), "Follow System"),
                 (PreferenceChoice::Theme(Appearance::Light), "Light"),
                 (PreferenceChoice::Theme(Appearance::Dark), "Dark"),
+            ],
+            cx,
+        );
+        let file_icons = preference_picker(
+            "settings-file-icon-theme",
+            "File Icon Theme",
+            match crate::app::file_icon_theme::active(cx) {
+                FileIconTheme::AtomMaterial => "Atom Material Icons",
+                FileIconTheme::Material => "Material Icon Theme",
+            },
+            vec![
+                (
+                    PreferenceChoice::FileIcons(FileIconTheme::AtomMaterial),
+                    "Atom Material Icons",
+                ),
+                (
+                    PreferenceChoice::FileIcons(FileIconTheme::Material),
+                    "Material Icon Theme",
+                ),
             ],
             cx,
         );
@@ -256,6 +279,8 @@ impl Workspace {
                                 .child(row("Color scheme", "", color_scheme))
                                 .child(divider())
                                 .child(row("Code Theme", "", code_theme))
+                                .child(divider())
+                                .child(row("File Icon Theme", "", file_icons))
                                 .child(divider())
                                 .child(row("Accent color", "", accent_color))
                                 .child(divider())

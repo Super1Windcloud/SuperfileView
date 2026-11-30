@@ -257,6 +257,77 @@ pub fn save_appearance(value: Appearance) -> Result<()> {
     )
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FileIconTheme {
+    #[default]
+    AtomMaterial,
+    Material,
+}
+
+impl FileIconTheme {
+    const KEY: &str = "file-icon-theme";
+
+    fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("material") => Self::Material,
+            _ => Self::default(),
+        }
+    }
+
+    fn setting(self) -> &'static str {
+        match self {
+            Self::AtomMaterial => "atom-material",
+            Self::Material => "material",
+        }
+    }
+}
+
+pub fn file_icon_theme() -> FileIconTheme {
+    storage::open()
+        .and_then(|db| file_icon_theme_in(&db))
+        .unwrap_or_default()
+}
+
+fn file_icon_theme_in(db: &rusqlite::Connection) -> Result<FileIconTheme> {
+    Ok(FileIconTheme::from_setting(
+        setting(db, FileIconTheme::KEY)?.as_deref(),
+    ))
+}
+
+pub fn save_file_icon_theme(theme: FileIconTheme) -> Result<()> {
+    save_file_icon_theme_in(&storage::open()?, theme)
+}
+
+fn save_file_icon_theme_in(db: &rusqlite::Connection, theme: FileIconTheme) -> Result<()> {
+    set_setting(db, FileIconTheme::KEY, theme.setting())
+}
+
+#[cfg(test)]
+mod file_icon_theme_tests {
+    use super::*;
+
+    #[test]
+    fn icon_theme_defaults_for_existing_profiles_and_survives_reopening() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = storage::open_at(directory.path()).unwrap();
+        assert_eq!(
+            file_icon_theme_in(&db).unwrap(),
+            FileIconTheme::AtomMaterial
+        );
+        for theme in [FileIconTheme::Material, FileIconTheme::AtomMaterial] {
+            save_file_icon_theme_in(&db, theme).unwrap();
+            drop(db);
+            db = storage::open_at(directory.path()).unwrap();
+            assert_eq!(file_icon_theme_in(&db).unwrap(), theme);
+        }
+        set_setting(&db, FileIconTheme::KEY, "unknown").unwrap();
+        assert_eq!(
+            file_icon_theme_in(&db).unwrap(),
+            FileIconTheme::AtomMaterial
+        );
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct AccentColor(u32);

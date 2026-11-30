@@ -288,10 +288,20 @@ impl Render for ArchiveReader {
                                             .gap_3()
                                             .items_center()
                                             .child(if dir {
-                                                Icon::new(IconName::Folder)
-                                                    .size(px(16.))
-                                                    .text_color(cx.theme().primary)
-                                                    .into_any_element()
+                                                crate::views::file_icons::folder_icon(
+                                                    std::path::Path::new(&name),
+                                                    false,
+                                                    cx,
+                                                )
+                                                .map_or_else(
+                                                    || {
+                                                        Icon::new(IconName::Folder)
+                                                            .size(px(16.))
+                                                            .text_color(cx.theme().primary)
+                                                            .into_any_element()
+                                                    },
+                                                    IntoElement::into_any_element,
+                                                )
                                             } else {
                                                 crate::views::file_icons::file_icon(
                                                     std::path::Path::new(&name),

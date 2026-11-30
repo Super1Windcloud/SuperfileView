@@ -2,12 +2,14 @@ mod about;
 pub mod actions;
 mod askpass;
 mod assets;
+pub(crate) mod atom_material_icons;
 pub(crate) mod code_theme;
 pub(crate) mod default_applications;
 pub(crate) mod diagram_engine;
 pub(crate) mod diagram_palette;
 pub(crate) mod document_session;
 pub(crate) mod edit_session;
+pub(crate) mod file_icon_theme;
 #[cfg(target_os = "macos")]
 mod icon;
 mod image_http;
@@ -436,6 +438,7 @@ pub fn run() -> Result<()> {
         });
     let reader_font_offset = superfile_services::preferences::reader_font_offset();
     let appearance = superfile_services::preferences::appearance();
+    let file_icon_theme = superfile_services::preferences::file_icon_theme();
     let theme_preferences = superfile_services::preferences::theme_preferences();
     let code_themes = superfile_services::code_themes::load().unwrap_or_else(|error| {
         log::warn!("Cannot load code themes: {error:#}");
@@ -492,6 +495,7 @@ pub fn run() -> Result<()> {
         cx.set_global(AppearancePreference(appearance));
         theme::init(theme_preferences, theme_scheme, cx);
         code_theme::init(code_themes, cx);
+        file_icon_theme::init(file_icon_theme, cx);
         apply_appearance(appearance, cx);
         cx.set_global(AppearanceSaveTask::default());
         cx.set_global(WorkspaceSaveTask::default());
@@ -527,6 +531,7 @@ pub fn run() -> Result<()> {
             let code_theme_write = code_theme::take_write(cx);
             let text_zoom_write = text_zoom::take_write(cx);
             let shortcut_write = shortcuts::take_write(cx);
+            let file_icon_theme_write = file_icon_theme::take_write(cx);
             let recovery = recovery::shutdown(cx);
             let pending = cx.global_mut::<ExplorerSaveTask>().0.take();
             let workspace = cx.global_mut::<WorkspaceSaveTask>().0.take();
@@ -549,6 +554,9 @@ pub fn run() -> Result<()> {
                     write.await;
                 }
                 if let Some(write) = shortcut_write {
+                    write.await;
+                }
+                if let Some(write) = file_icon_theme_write {
                     write.await;
                 }
                 for write in reader_writes {

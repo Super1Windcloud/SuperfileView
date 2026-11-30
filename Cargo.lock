@@ -8738,6 +8738,7 @@ dependencies = [
  "plantuml-core",
  "raw-window-handle",
  "rusqlite",
+ "serde",
  "serde_json",
  "superfile-core",
  "superfile-services",
