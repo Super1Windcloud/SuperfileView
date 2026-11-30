@@ -375,12 +375,12 @@ mod tests {
     use superfile_services::documents::{Content, read_content};
 
     #[gpui_kit::test]
-    fn wheel_loads_long_json_in_both_directions(cx: &mut TestAppContext) {
-        let mut file = tempfile::Builder::new().suffix(".json").tempfile().unwrap();
+    fn wheel_loads_long_text_in_both_directions(cx: &mut TestAppContext) {
+        let mut file = tempfile::Builder::new().suffix(".txt").tempfile().unwrap();
         let bytes = superfile_services::limits::TEXT_LINE_BYTES * 12;
         writeln!(file, "{{\"data\":\"{}\"}}", "A".repeat(bytes)).unwrap();
         let Content::Page(page) = read_content(file.path()).unwrap() else {
-            panic!("long JSON should use paged text");
+            panic!("long plain text should use paged text");
         };
         let first_end = page.end;
         let total = page.total;

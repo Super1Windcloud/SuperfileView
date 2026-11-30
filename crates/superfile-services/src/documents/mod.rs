@@ -3,6 +3,7 @@ use crate::limits as reader_limits;
 use std::path::{Path, PathBuf};
 use superfile_core::Document;
 pub mod format_help;
+pub mod full_source;
 pub mod presentation;
 pub mod refresh;
 mod registry;
@@ -50,6 +51,7 @@ pub enum Content {
     OpenApi(Box<Content>),
     Archive(crate::archive::Archive),
     File(Document),
+    FullSource(full_source::FullSource),
     Page(crate::paged::TextPage),
     Image(crate::media::ImageDocument),
     XMind(crate::xmind::MindMap),
@@ -65,6 +67,7 @@ impl Content {
             Self::OpenApi(source) => source.path(),
             Self::Archive(d) => &d.path,
             Self::File(d) => &d.path,
+            Self::FullSource(d) => &d.path,
             Self::Page(d) => &d.path,
             Self::Image(d) => &d.path,
             Self::XMind(d) => &d.path,
@@ -78,6 +81,7 @@ impl Content {
         match (self, snapshot) {
             (Self::OpenApi(source), snapshot) => source.matches_snapshot(snapshot),
             (Self::File(d), ContentSnapshot::Text(text)) => d.text == text.as_ref(),
+            (Self::FullSource(d), ContentSnapshot::Fingerprint(value)) => &d.fingerprint() == value,
             (Self::Image(d), ContentSnapshot::Fingerprint(value)) => &d.fingerprint == value,
             (Self::Opml(d), ContentSnapshot::Fingerprint(value)) => &d.fingerprint == value,
             (Self::XMind(d), ContentSnapshot::Fingerprint(value)) => &d.fingerprint == value,
@@ -143,7 +147,7 @@ fn read_content_inner(path: &Path, cancel: &crate::work::Cancellation) -> anyhow
         }
     }
     let content = text_or_bytes(path, cancel)?;
-    if crate::openapi::supports(path) {
+    if !matches!(content, Content::FullSource(_)) && crate::openapi::supports(path) {
         let detected = crate::openapi::is_spec(path, cancel).unwrap_or(false);
         cancel.check()?;
         if detected {
@@ -228,6 +232,14 @@ fn vector(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Result<Con
 
 fn text_or_bytes(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Result<Content> {
     let result = (|| {
+        if crate::json::source_dialect(path).is_some() {
+            match full_source::read_json(path, cancel) {
+                Ok(Some(content)) => return Ok(content),
+                Ok(None) => {}
+                Err(error) if error.is::<crate::resources::WorkingPressure>() => {}
+                Err(error) => return Err(error),
+            }
+        }
         let first = crate::paged::read_page_cancellable(path, 0, false, cancel)?;
         if first.total > crate::files::MAX_DOCUMENT_BYTES
             || first
@@ -239,16 +251,7 @@ fn text_or_bytes(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Res
         } else {
             crate::files::read_document_cancellable(path, cancel)
                 .map(|d| {
-                    if d.text
-                        .lines()
-                        .any(|line| line.len() > reader_limits::TEXT_LINE_BYTES)
-                        || d.text
-                            .bytes()
-                            .filter(|b| *b == b'\n')
-                            .take(reader_limits::TEXT_EDITABLE_NEWLINES + 1)
-                            .count()
-                            > reader_limits::TEXT_EDITABLE_NEWLINES
-                    {
+                    if !fits_text_editor(&d.text) {
                         Content::Page(first)
                     } else {
                         Content::File(d)
@@ -272,6 +275,17 @@ fn text_or_bytes(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Res
     } else {
         result
     }
+}
+
+fn fits_text_editor(text: &str) -> bool {
+    !text
+        .lines()
+        .any(|line| line.len() > reader_limits::TEXT_LINE_BYTES)
+        && text
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .nth(reader_limits::TEXT_EDITABLE_NEWLINES)
+            .is_none()
 }
 
 #[cfg(test)]

@@ -367,6 +367,14 @@
       }
     },
     "json": {
+      "full_source_bytes": {
+        "value": 150000000,
+        "type": "u64",
+        "unit": "bytes",
+        "effect": "fallback",
+        "description": "Full read-only JSON source budget per file. Larger files and buffers denied by the shared working budget use paged text.",
+        "description_zh": "单个 JSON 文件的全文只读原文预算。文件超过上限或共享工作内存不足时，使用分页文本。"
+      },
       "input_bytes": {
         "value": 16777216,
         "type": "usize",

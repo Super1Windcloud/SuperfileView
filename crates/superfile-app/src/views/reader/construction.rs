@@ -47,6 +47,20 @@ impl Reader {
             }
             Content::Archive(d) => Reader::from_archive(d, cx),
             Content::File(d) => Reader::new(d, window, cx),
+            Content::FullSource(source) => {
+                let snapshot = ContentSnapshot::Fingerprint(source.fingerprint());
+                let path = source.path.clone();
+                Self {
+                    active: std::cell::Cell::new(None),
+                    title: path.display().to_string().into(),
+                    document: DocumentSession::new(path, snapshot),
+                    projection: None,
+                    renderer: Renderer::entity(
+                        cx.new(|_| full_source::FullSourceReader::new(source)),
+                    ),
+                    structured_controls: None,
+                }
+            }
             Content::Page(d) => Reader::from_page(d, window, cx),
             Content::Image(d) => Reader::from_image(d, window, cx),
             Content::XMind(d) => Reader::from_xmind(d, cx),

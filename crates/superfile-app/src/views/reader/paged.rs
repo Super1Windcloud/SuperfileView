@@ -638,7 +638,7 @@ impl Render for PagedReader {
     }
 }
 
-fn text_row(text: &str, row_height: Pixels, font_size: Pixels, cx: &App) -> Div {
+pub(super) fn text_row(text: &str, row_height: Pixels, font_size: Pixels, cx: &App) -> Div {
     div()
         .h(row_height)
         .px_3()

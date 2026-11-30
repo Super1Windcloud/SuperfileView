@@ -23,6 +23,7 @@ mod markup_extensions;
 mod media;
 mod text;
 
+mod full_source;
 mod openapi;
 mod opml;
 mod paged;
