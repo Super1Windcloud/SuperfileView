@@ -75,7 +75,7 @@ impl Reader {
         } else {
             Renderer::Source(SourceReader::new(
                 &document.text,
-                language_for_path(&document.path),
+                source::language(&document.path),
                 false,
                 ScrollHandle::new(),
                 window,

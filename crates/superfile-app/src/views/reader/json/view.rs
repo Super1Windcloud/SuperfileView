@@ -1,7 +1,7 @@
 use crate::views::reader::contract::{ReaderHost, ReaderMetric};
 use gpui_kit::{
     base::InteractiveElementExt as _,
-    component::{ActiveTheme, Icon, v_flex},
+    component::{Icon, v_flex},
     prelude::FluentBuilder,
     *,
 };
@@ -10,8 +10,22 @@ use superfile_core::{
     structured::Tree,
 };
 
+#[derive(Default)]
+pub(super) struct JsonColors {
+    pub background: Hsla,
+    pub foreground: Hsla,
+    pub property: Hsla,
+    pub delimiter: Hsla,
+    pub bracket: Hsla,
+    pub string: Hsla,
+    pub number: Hsla,
+    pub boolean: Hsla,
+    pub null: Hsla,
+}
+
 pub(super) struct JsonView {
     host: ReaderHost,
+    colors: fn(&App) -> JsonColors,
     show_detail: fn(String, String, &mut Window, &mut App),
     auto_expand_children: usize,
     pub(super) initialized: bool,
@@ -30,9 +44,11 @@ impl JsonView {
         host: ReaderHost,
         auto_expand_children: usize,
         show_detail: fn(String, String, &mut Window, &mut App),
+        colors: fn(&App) -> JsonColors,
     ) -> Self {
         Self {
             host,
+            colors,
             show_detail,
             auto_expand_children,
             fold_memory: None,
@@ -142,7 +158,8 @@ impl Render for JsonView {
         let font_size = (self.host.font_size)(base_size, cx);
         let scale = f32::from(font_size) / f32::from(base_size);
         self.set_text_scale(scale);
-        v_flex().size_full().min_h_0().child(
+        let colors = (self.colors)(cx);
+        v_flex().size_full().min_h_0().bg(colors.background).child(
             uniform_list(
                 "json-tree",
                 self.rows.len(),
@@ -154,10 +171,11 @@ impl Render for JsonView {
                             let expandable = !node.children.is_empty();
                             let expanded = v.expanded[index] != 0;
                             let color = match node.kind {
-                                "string" => cx.theme().green,
-                                "number" => cx.theme().blue,
-                                "boolean" => cx.theme().magenta,
-                                _ => cx.theme().muted_foreground,
+                                "string" => colors.string,
+                                "number" => colors.number,
+                                "boolean" => colors.boolean,
+                                "null" => colors.null,
+                                _ => colors.bracket,
                             };
                             div()
                                 .id(("json-node", index))
@@ -166,9 +184,8 @@ impl Render for JsonView {
                                 .gap_2()
                                 .h(px(32.) * scale)
                                 .font_family("Menlo")
-                                .when(row % 2 == 1, |row| {
-                                    row.bg(cx.theme().foreground.opacity(0.025))
-                                })
+                                .text_color(colors.foreground)
+                                .when(row % 2 == 1, |row| row.bg(colors.foreground.opacity(0.025)))
                                 .pl(px(12. + depth.min(20) as f32 * 16.))
                                 .pr_3()
                                 .text_size(font_size)
@@ -199,10 +216,10 @@ impl Render for JsonView {
                                     div()
                                         .max_w(relative(0.45))
                                         .truncate()
-                                        .text_color(cx.theme().blue)
+                                        .text_color(colors.property)
                                         .child(node.key.clone()),
                                 )
-                                .child(div().text_color(cx.theme().muted_foreground).child(":"))
+                                .child(div().text_color(colors.delimiter).child(":"))
                                 .child(
                                     div()
                                         .flex_1()
@@ -252,7 +269,7 @@ mod tests {
             action: |_, _, _| {},
             font_size: |size, _| size,
         };
-        let mut view = JsonView::new(host, 8, |_, _, _, _| {});
+        let mut view = JsonView::new(host, 8, |_, _, _, _| {}, |_| Default::default());
         let mut nodes = TreeBuilder::new(&pool);
         nodes
             .push("$", "$", "object", None, "object", None)

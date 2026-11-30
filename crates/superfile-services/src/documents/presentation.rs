@@ -1,7 +1,7 @@
 //! Text projections shared by full-buffer and paged readers.
 use std::path::Path;
+use superfile_core::DocumentKind;
 use superfile_core::formats::FormatSet;
-use superfile_core::{DocumentKind, language_for_path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableFormat {
@@ -41,11 +41,6 @@ pub struct TextPresentation {
 }
 impl TextPresentation {
     pub fn for_path(path: &Path) -> Self {
-        let extension = path
-            .extension()
-            .and_then(|v| v.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
         let html = FormatSet::Html.matches(path);
         let projected = crate::text_formats::supports(path);
         let table = [
@@ -56,17 +51,14 @@ impl TextPresentation {
         ]
         .into_iter()
         .find_map(|(set, format)| set.matches(path).then_some(format));
-        let json_dialect = (language_for_path(path) == "json" && !projected).then(|| {
-            if extension == "code-workspace" {
-                "jsonc".into()
-            } else if extension.is_empty() {
-                "json".into()
-            } else {
-                extension
-            }
-        });
+        let json_dialect = if projected {
+            None
+        } else {
+            crate::json::source_dialect(path).map(str::to_owned)
+        };
         Self {
-            structured: crate::graph::supports(path),
+            structured: crate::graph::supports(path)
+                || matches!(json_dialect.as_deref(), Some("json" | "jsonc")),
             table,
             json_dialect,
             markup: if html {

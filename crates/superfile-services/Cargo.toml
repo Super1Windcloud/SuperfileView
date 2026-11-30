@@ -86,6 +86,8 @@ object = { version = "=0.37.3", default-features = false, features = ["read", "s
 html5ever = "=0.27.0"
 markup5ever_rcdom = "=0.3.0"
 json5 = "0.4"
+jsonc-parser = "=0.34.0"
+dprint-plugin-json = "=0.26.0"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 roxmltree = "0.21"

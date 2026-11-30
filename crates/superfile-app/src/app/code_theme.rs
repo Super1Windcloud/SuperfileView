@@ -54,6 +54,29 @@ pub(crate) fn active(cx: &App) -> Option<Arc<Palette>> {
     }
 }
 
+pub(crate) fn json(cx: &App) -> Arc<Palette> {
+    static LIGHT: LazyLock<Arc<Palette>> =
+        LazyLock::new(|| Arc::new(Palette::new(code_themes::zed_json_theme(Appearance::Light))));
+    static DARK: LazyLock<Arc<Palette>> =
+        LazyLock::new(|| Arc::new(Palette::new(code_themes::zed_json_theme(Appearance::Dark))));
+    let appearance = if cx.theme().is_dark() {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    };
+    if library(cx)
+        .selection(appearance)
+        .is_some_and(|id| id != appearance.default_id())
+        && let Some(selected) = active(cx)
+    {
+        return selected;
+    }
+    match appearance {
+        Appearance::Light => LIGHT.clone(),
+        Appearance::Dark => DARK.clone(),
+    }
+}
+
 pub(crate) fn update(cx: &mut App, library: Library) {
     if !cx.has_global::<CodeThemes>() {
         init(Library::default(), cx);
@@ -327,5 +350,47 @@ impl Element for ThemedEditor {
         cx: &mut App,
     ) {
         self.content.paint(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Appearance, Palette, code_themes, from_hsla};
+    use gpui_kit::component::{highlighter::SyntaxHighlighter, input::Rope};
+
+    #[test]
+    fn json_source_uses_zed_token_colors_in_both_appearances() {
+        crate::app::languages::init();
+        let source = r#"{"key": "text\n", "n": -1.25, "b": true, "c": null} // note"#;
+        let rope = Rope::from_str(source);
+        let mut highlighter = SyntaxHighlighter::new("json");
+        highlighter.update(None, &rope, None);
+        let cases = [
+            ("key", [0xd0, 0x72, 0x77], [0xd3, 0x60, 0x4f]),
+            ("text", [0xa1, 0xc1, 0x81], [0x64, 0x9f, 0x57]),
+            ("\\n", [0x87, 0x8e, 0x98], [0x7c, 0x7e, 0x86]),
+            ("-1.25", [0xbf, 0x95, 0x6a], [0xad, 0x6e, 0x25]),
+            ("true", [0xbf, 0x95, 0x6a], [0xad, 0x6e, 0x25]),
+            ("null", [0xdf, 0xc1, 0x84], [0xc1, 0x84, 0x01]),
+            ("// note", [0x5d, 0x63, 0x6f], [0xa2, 0xa3, 0xa7]),
+        ];
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let palette = Palette::new(code_themes::zed_json_theme(appearance));
+            let styles = highlighter.styles(&(0..source.len()), &palette);
+            for (token, dark, light) in cases {
+                let offset = source.find(token).unwrap();
+                let actual = styles
+                    .iter()
+                    .find(|(range, _)| range.contains(&offset))
+                    .and_then(|(_, style)| style.color)
+                    .map(from_hsla)
+                    .map(|color| color.0);
+                let [r, g, b] = match appearance {
+                    Appearance::Dark => dark,
+                    Appearance::Light => light,
+                };
+                assert_eq!(actual, Some([r, g, b, 255]), "{appearance:?} {token}");
+            }
+        }
     }
 }

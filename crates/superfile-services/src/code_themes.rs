@@ -67,12 +67,11 @@ pub enum Appearance {
 }
 
 impl Appearance {
-    fn default_id(self) -> String {
+    pub fn default_id(self) -> &'static str {
         match self {
             Self::Light => "xcode-light",
             Self::Dark => "xcode-dark",
         }
-        .to_owned()
     }
 }
 
@@ -136,8 +135,8 @@ pub struct Library {
 impl Default for Library {
     fn default() -> Self {
         Self {
-            light: Some(Appearance::Light.default_id()),
-            dark: Some(Appearance::Dark.default_id()),
+            light: Some(Appearance::Light.default_id().into()),
+            dark: Some(Appearance::Dark.default_id().into()),
             custom: BTreeMap::new(),
         }
     }
@@ -193,11 +192,23 @@ impl Library {
             (&mut self.dark, Appearance::Dark),
         ] {
             if selected.as_deref() == Some(id) {
-                *selected = Some(mode.default_id());
+                *selected = Some(mode.default_id().into());
             }
         }
         true
     }
+}
+
+pub fn zed_json_theme(appearance: Appearance) -> &'static Theme {
+    static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
+    THEMES
+        .get_or_init(|| {
+            read_json(include_bytes!("../../../assets/code-themes/zed-one.json"))
+                .expect("valid Zed JSON colors")
+        })
+        .iter()
+        .find(|theme| theme.appearance == appearance)
+        .expect("Zed JSON colors for both appearances")
 }
 
 fn bundled() -> &'static [(String, Theme)] {
@@ -247,8 +258,8 @@ fn load_from(db: &rusqlite::Connection) -> Result<Library> {
             .is_some_and(|id| library.theme(id).is_none())
         {
             match mode {
-                Appearance::Light => library.light = Some(mode.default_id()),
-                Appearance::Dark => library.dark = Some(mode.default_id()),
+                Appearance::Light => library.light = Some(mode.default_id().into()),
+                Appearance::Dark => library.dark = Some(mode.default_id().into()),
             }
         }
     }

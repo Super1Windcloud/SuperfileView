@@ -73,7 +73,7 @@ impl Reader {
             });
         self.document.draft_directory = None;
         if let Some(editor) = self.editor() {
-            let language = language_for_path(&self.document.path);
+            let language = source::language(&self.document.path);
             editor.update(cx, |editor, cx| {
                 if lexical::supports(language) {
                     editor.set_highlighter_factory(

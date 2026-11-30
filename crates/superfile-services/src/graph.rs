@@ -81,7 +81,8 @@ pub fn read(path: &Path, text: Option<String>, cancel: &Cancellation) -> Result<
         }
         "xml" => xml_nodes(text, cancel)?,
         _ => {
-            crate::json::parse_format_cancellable(text, &format, cancel, crate::resources::pool())?
+            let dialect = crate::json::source_dialect(path).unwrap_or(&format);
+            crate::json::parse_format_cancellable(text, dialect, cancel, crate::resources::pool())?
         }
     };
     projection::prepare(path, &nodes, cancel, crate::resources::pool())

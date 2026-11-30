@@ -42,7 +42,7 @@ use markup::MarkupReader;
 use projection::Projection;
 use source::SourceReader;
 use std::{path::PathBuf, sync::Arc};
-use superfile_core::{ContentSnapshot, Document, DocumentKind, ReaderMode, language_for_path};
+use superfile_core::{ContentSnapshot, Document, DocumentKind, ReaderMode};
 use superfile_services::documents::presentation::{MarkupFormat, TableFormat, TextPresentation};
 
 fn editor_paper(cx: &App) -> Hsla {

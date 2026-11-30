@@ -51,6 +51,7 @@ impl JsonFormat {
         }
         let original = editor.read(cx).value().to_string();
         let requested = original.clone();
+        let path = self.path.clone();
         self.error = None;
         let (cancel, guard) = superfile_services::work::Cancellation::task();
         let work = reader_jobs::run(
@@ -58,7 +59,7 @@ impl JsonFormat {
             JobClass::Projection,
             Priority::Interactive,
             cancel,
-            move |_cancel| superfile_services::json::format_document(&requested),
+            move |cancel| superfile_services::json::format_source(&requested, &path, cancel),
         );
         self.task = Some(cx.spawn_in(window, async move |view, cx| {
             let _guard = guard;
@@ -152,10 +153,7 @@ impl JsonFormat {
 }
 impl Render for JsonFormat {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_format = self
-            .path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        let can_format = superfile_services::json::can_format(&self.path)
             && self
                 .editor
                 .as_ref()

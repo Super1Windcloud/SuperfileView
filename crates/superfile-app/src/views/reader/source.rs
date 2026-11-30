@@ -10,6 +10,14 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+pub(super) fn language(path: &std::path::Path) -> &'static str {
+    if superfile_services::json::can_format(path) {
+        "json"
+    } else {
+        superfile_core::language_for_path(path)
+    }
+}
+
 /// Shared basic editor surface for text/code and read-only value dialogs.
 /// Native gutter, folding and scrollbars share the editor's layout frame.
 pub(super) struct SourceReader {
@@ -105,9 +113,11 @@ impl SourceReader {
         let capabilities = state.context_menu_capabilities();
         let menu_editable = capabilities.is_editable();
         let menu_copyable = capabilities.is_copyable();
-        let palette = (self.code_page || state.language_name().as_ref() != "plain")
-            .then(|| code_theme::active(cx))
-            .flatten();
+        let palette = match state.language_name().as_ref() {
+            "json" => Some(code_theme::json(cx)),
+            "plain" if !self.code_page => None,
+            _ => code_theme::active(cx),
+        };
         let paper = palette
             .as_ref()
             .map_or_else(|| super::editor_paper(cx), |palette| palette.background());

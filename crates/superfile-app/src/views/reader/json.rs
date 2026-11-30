@@ -1,6 +1,6 @@
 //! Application adapter for structured-tree loading and source reconstruction.
 mod view;
-use self::view::JsonView;
+use self::view::{JsonColors, JsonView};
 use crate::app::reader_jobs::{self, JobClass, Priority};
 use gpui_kit::{
     component::{ActiveTheme, button::Button, v_flex},
@@ -26,6 +26,20 @@ impl JsonTree {
                     super::host(),
                     superfile_services::limits::JSON_AUTO_EXPAND_CHILDREN,
                     super::source::show_text_dialog,
+                    |cx| {
+                        let palette = crate::app::code_theme::json(cx);
+                        JsonColors {
+                            background: palette.background(),
+                            foreground: palette.foreground(),
+                            property: palette.color("syntax.property.json_key"),
+                            delimiter: palette.color("syntax.punctuation.delimiter"),
+                            bracket: palette.color("syntax.punctuation.bracket"),
+                            string: palette.color("syntax.string"),
+                            number: palette.color("syntax.number"),
+                            boolean: palette.color("syntax.boolean"),
+                            null: palette.color("syntax.constant.builtin"),
+                        }
+                    },
                 )
             }),
             suspended: false,

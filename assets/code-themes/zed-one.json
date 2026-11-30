@@ -1,0 +1,106 @@
+{
+  "name": "One",
+  "author": "Zed Industries",
+  "themes": [
+    {
+      "name": "One Dark",
+      "appearance": "dark",
+      "style": {
+        "editor.background": "#282c33ff",
+        "editor.foreground": "#acb2beff",
+        "editor.line_number": "#4e5a5f",
+        "editor.active_line.background": "#2f343ebf",
+        "editor.gutter.background": "#282c33ff",
+        "editor.invisible": "#4e5a5f",
+        "players": [
+          {
+            "cursor": "#74ade8ff",
+            "selection": "#74ade83d"
+          }
+        ],
+        "syntax": {
+          "property": {
+            "color": "#d07277ff"
+          },
+          "number": {
+            "color": "#bf956aff"
+          },
+          "boolean": {
+            "color": "#bf956aff"
+          },
+          "constant": {
+            "color": "#dfc184ff"
+          },
+          "string": {
+            "color": "#a1c181ff"
+          },
+          "string.escape": {
+            "color": "#878e98ff"
+          },
+          "comment": {
+            "color": "#5d636fff"
+          },
+          "punctuation": {
+            "color": "#acb2beff"
+          },
+          "punctuation.bracket": {
+            "color": "#b2b9c6ff"
+          },
+          "punctuation.delimiter": {
+            "color": "#b2b9c6ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "One Light",
+      "appearance": "light",
+      "style": {
+        "editor.background": "#fafafaff",
+        "editor.foreground": "#242529ff",
+        "editor.line_number": "#b4b4bb",
+        "editor.active_line.background": "#ebebecbf",
+        "editor.gutter.background": "#fafafaff",
+        "editor.invisible": "#b4b4bb",
+        "players": [
+          {
+            "cursor": "#5c78e2ff",
+            "selection": "#5c78e23d"
+          }
+        ],
+        "syntax": {
+          "property": {
+            "color": "#d3604fff"
+          },
+          "number": {
+            "color": "#ad6e25ff"
+          },
+          "boolean": {
+            "color": "#ad6e25ff"
+          },
+          "constant": {
+            "color": "#c18401ff"
+          },
+          "string": {
+            "color": "#649f57ff"
+          },
+          "string.escape": {
+            "color": "#7c7e86ff"
+          },
+          "comment": {
+            "color": "#a2a3a7ff"
+          },
+          "punctuation": {
+            "color": "#242529ff"
+          },
+          "punctuation.bracket": {
+            "color": "#4d4f52ff"
+          },
+          "punctuation.delimiter": {
+            "color": "#4d4f52ff"
+          }
+        }
+      }
+    }
+  ]
+}
