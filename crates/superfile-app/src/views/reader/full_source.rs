@@ -103,10 +103,10 @@ mod tests {
     use superfile_services::documents::{Content, read_content};
 
     #[gpui_kit::test]
-    fn minimap_reaches_the_end_of_read_only_json(cx: &mut TestAppContext) {
+    fn minimap_thumb_reaches_both_ends_of_read_only_json(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("large.json");
-        let value = "a".repeat(superfile_services::limits::TEXT_LINE_BYTES * 2);
+        let value = "a".repeat(superfile_services::limits::TEXT_LINE_BYTES * 32);
         std::fs::write(&path, format!("{{\n  \"long\": \"{value}\"\n}}")).unwrap();
         let Content::FullSource(source) = read_content(&path).unwrap() else {
             panic!("long JSON should use the read-only source view");
@@ -132,13 +132,28 @@ mod tests {
             let reader = reader.read(cx);
             let bounds = reader.minimap.bounds();
             let scroll = reader.scroll.0.borrow().base_handle.clone();
-            assert!(scroll.max_offset().y > px(0.));
+            let maximum = scroll.max_offset().y;
+            let visible = scroll.bounds().size.height;
+            assert!(maximum > px(0.));
+            assert!(
+                bounds.size.height * (f32::from(visible) / f32::from(maximum + visible)) < px(24.)
+            );
+            scroll.set_offset(point(px(-30.), -maximum / 2.));
+            let middle_thumb = bounds.origin + point(px(102.), bounds.size.height / 2.);
+            window.drag(middle_thumb, bounds.origin + point(px(102.), px(12.)), cx);
+            assert_eq!(scroll.offset(), point(px(-30.), px(0.)));
             window.drag(
-                bounds.origin + point(px(102.), px(2.)),
-                bounds.origin + point(px(102.), bounds.size.height - px(2.)),
+                bounds.origin + point(px(102.), px(12.)),
+                bounds.origin + point(px(102.), bounds.size.height - px(12.)),
                 cx,
             );
-            assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+            assert_eq!(scroll.offset().y, -maximum);
+            window.drag(
+                bounds.origin + point(px(102.), bounds.size.height - px(2.)),
+                bounds.origin + point(px(-12.), px(-4.)),
+                cx,
+            );
+            assert_eq!(scroll.offset(), point(px(-30.), px(0.)));
         })
         .unwrap();
     }

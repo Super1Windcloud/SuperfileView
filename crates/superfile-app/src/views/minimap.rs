@@ -13,7 +13,70 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Default)]
 pub(crate) struct ScrollMinimap {
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    dragging: Rc<Cell<bool>>,
+    dragging: Rc<Cell<Option<MinimapDrag>>>,
+}
+
+#[derive(Clone, Copy)]
+enum MinimapDrag {
+    Overview,
+    Rail { grab: Pixels },
+}
+
+fn begin_drag(
+    active: &Cell<Option<MinimapDrag>>,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+    viewport: Option<(f32, f32)>,
+) -> Option<MinimapDrag> {
+    let drag = if let Some(viewport) = viewport
+        && position.x >= bounds.origin.x + px(96.)
+    {
+        let thumb = rail_thumb(bounds, viewport);
+        let grab = position.y - bounds.origin.y - thumb.top;
+        if grab >= px(0.) && grab <= thumb.height {
+            active.set(Some(MinimapDrag::Rail { grab }));
+            return None;
+        }
+        MinimapDrag::Rail {
+            grab: thumb.height / 2.,
+        }
+    } else {
+        MinimapDrag::Overview
+    };
+    active.set(Some(drag));
+    Some(drag)
+}
+
+fn track_drag(
+    window: &mut Window,
+    active: &Rc<Cell<Option<MinimapDrag>>>,
+    seek: impl Fn(Point<Pixels>, MinimapDrag, &mut App) + Clone + 'static,
+) {
+    // Window capture receives the remaining drag even outside the minimap.
+    let moved = active.clone();
+    let seek_move = seek.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase.capture()
+            && let Some(drag) = moved.get()
+        {
+            if event.pressed_button == Some(MouseButton::Left) {
+                seek_move(event.position, drag, cx);
+                cx.stop_propagation();
+            } else {
+                moved.set(None);
+            }
+        }
+    });
+    let released = active.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase.capture()
+            && event.button == MouseButton::Left
+            && let Some(drag) = released.take()
+        {
+            seek(event.position, drag, cx);
+            cx.stop_propagation();
+        }
+    });
 }
 
 impl ScrollMinimap {
@@ -28,28 +91,32 @@ impl ScrollMinimap {
         let dragging = self.dragging.clone();
         let seek = {
             let scroll = scroll.clone();
-            move |position: Point<Pixels>| {
+            move |position: Point<Pixels>, drag: MinimapDrag| {
                 let bounds = bounds_cell.get();
-                let height = if position.x >= bounds.origin.x + px(96.) {
-                    bounds.size.height
-                } else {
-                    px(minimap_height(bounds, rows))
-                };
-                let fraction = (f32::from(position.y - bounds.origin.y)
-                    / f32::from(height.max(px(1.))))
-                .clamp(0., 1.);
                 let visible = scroll.bounds().size.height;
                 let maximum = scroll.max_offset().y;
-                let offset = ((maximum + visible) * fraction - visible / 2.)
-                    .max(px(0.))
-                    .min(maximum);
+                let y = position.y - bounds.origin.y;
+                let offset = match drag {
+                    MinimapDrag::Overview => {
+                        let fraction = track_fraction(y, px(minimap_height(bounds, rows)));
+                        ((maximum + visible) * fraction - visible / 2.)
+                            .max(px(0.))
+                            .min(maximum)
+                    }
+                    MinimapDrag::Rail { grab } => {
+                        let viewport = scroll_viewport(visible, maximum, scroll.offset().y);
+                        let thumb = rail_thumb(bounds, viewport);
+                        maximum * track_fraction(y - grab.min(thumb.height), thumb.travel)
+                    }
+                };
                 scroll.set_offset(point(scroll.offset().x, -offset));
             }
         };
         let down = seek.clone();
         let down_dragging = dragging.clone();
-        let up_dragging = dragging.clone();
-        let outside_dragging = dragging.clone();
+        let pressed_bounds = self.bounds.clone();
+        let pressed_scroll = scroll.clone();
+        let owner = cx.entity().downgrade();
         let bounds_cell = self.bounds.clone();
         let foreground = cx.theme().muted_foreground.opacity(0.45);
         let viewport = cx.theme().primary.opacity(0.12);
@@ -65,25 +132,32 @@ impl ScrollMinimap {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, event: &MouseDownEvent, _, cx| {
-                    down_dragging.set(true);
-                    down(event.position);
-                    cx.notify();
+                    let viewport = scroll_viewport(
+                        pressed_scroll.bounds().size.height,
+                        pressed_scroll.max_offset().y,
+                        pressed_scroll.offset().y,
+                    );
+                    if let Some(drag) = begin_drag(
+                        &down_dragging,
+                        pressed_bounds.get(),
+                        event.position,
+                        Some(viewport),
+                    ) {
+                        down(event.position, drag);
+                        cx.notify();
+                    }
                 }),
             )
-            .on_mouse_up(MouseButton::Left, move |_, _, _| up_dragging.set(false))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
-                outside_dragging.set(false)
-            })
-            .on_mouse_move(cx.listener(move |_, event: &MouseMoveEvent, _, cx| {
-                if dragging.get() && event.pressed_button == Some(MouseButton::Left) {
-                    seek(event.position);
-                    cx.notify();
-                }
-            }))
             .child(
                 canvas(
                     move |bounds, _, _| bounds_cell.set(bounds),
                     move |bounds, _, window, cx| {
+                        let seek = seek.clone();
+                        let owner = owner.clone();
+                        track_drag(window, &dragging, move |position, drag, cx| {
+                            seek(position, drag);
+                            let _ = owner.update(cx, |_, cx| cx.notify());
+                        });
                         let height = minimap_height(bounds, rows);
                         paint_rows(window, bounds, rows, height, foreground, |index| {
                             row_at(index, cx)
@@ -114,6 +188,16 @@ pub(crate) fn row_shape(line: &str) -> Row {
 
 fn minimap_height(bounds: Bounds<Pixels>, rows: usize) -> f32 {
     f32::from(bounds.size.height).min(rows.max(1) as f32 * 2.)
+}
+
+fn track_fraction(position: Pixels, travel: Pixels) -> f32 {
+    if travel <= px(0.) || position <= px(1.) {
+        0.
+    } else if position >= travel - px(1.) {
+        1.
+    } else {
+        f32::from(position) / f32::from(travel)
+    }
 }
 
 fn paint_rows(
@@ -165,20 +249,36 @@ fn paint_viewport(
     ));
 }
 
-fn paint_rail(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    (start, length): (f32, f32),
-    color: Hsla,
-) {
-    if length < 1. {
-        let rail_height = f32::from(bounds.size.height);
-        let thumb_height = (rail_height * length).max(24.).min(rail_height);
-        let progress = (start / (1. - length)).clamp(0., 1.);
+struct RailThumb {
+    top: Pixels,
+    height: Pixels,
+    travel: Pixels,
+}
+
+fn rail_thumb(bounds: Bounds<Pixels>, (start, length): (f32, f32)) -> RailThumb {
+    let height = (bounds.size.height * length)
+        .max(px(24.))
+        .min(bounds.size.height);
+    let travel = bounds.size.height - height;
+    let progress = if length < 1. {
+        (start / (1. - length)).clamp(0., 1.)
+    } else {
+        0.
+    };
+    RailThumb {
+        top: travel * progress,
+        height,
+        travel,
+    }
+}
+
+fn paint_rail(window: &mut Window, bounds: Bounds<Pixels>, viewport: (f32, f32), color: Hsla) {
+    let thumb = rail_thumb(bounds, viewport);
+    if viewport.1 < 1. {
         window.paint_quad(fill(
             Bounds::new(
-                bounds.origin + point(px(99.), px((rail_height - thumb_height) * progress)),
-                size(px(8.), px(thumb_height)),
+                bounds.origin + point(px(99.), thumb.top),
+                size(px(8.), thumb.height),
             ),
             color,
         ));
@@ -194,7 +294,7 @@ pub struct Minimap {
     preview: bool,
     preview_list: Option<ListState>,
     code_colors: Option<(Hsla, Hsla)>,
-    dragging: bool,
+    dragging: Rc<Cell<Option<MinimapDrag>>>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     _subscription: Subscription,
 }
@@ -218,7 +318,7 @@ impl Minimap {
             preview: false,
             preview_list: None,
             code_colors: None,
-            dragging: false,
+            dragging: Rc::default(),
             bounds: Rc::new(Cell::new(Bounds::default())),
             _subscription: subscription,
         }
@@ -242,6 +342,7 @@ impl Minimap {
         if active {
             let _ = self.geometry.update(&text);
         } else {
+            self.dragging.set(None);
             self.geometry.suspend(&text);
         }
         cx.notify();
@@ -254,6 +355,7 @@ impl Minimap {
     pub fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
         if self.preview != preview {
             self.preview = preview;
+            self.dragging.set(None);
             cx.notify();
         }
     }
@@ -265,32 +367,50 @@ impl Minimap {
         }
     }
 
-    fn seek(&self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let bounds = self.bounds.get();
-        let total = self.geometry.len().max(1) as f32;
-        let rail = position.x >= bounds.origin.x + px(96.);
-        let height = if rail {
-            f32::from(bounds.size.height)
+    fn preview_metrics(&self) -> (Pixels, Pixels, Pixels) {
+        if let Some(list) = &self.preview_list {
+            (
+                list.viewport_bounds().size.height,
+                list.max_offset_for_scrollbar().y,
+                list.scroll_px_offset_for_scrollbar().y,
+            )
         } else {
-            f32::from(bounds.size.height).min(total * 2.)
+            (
+                self.preview_scroll.bounds().size.height,
+                self.preview_scroll.max_offset().y,
+                self.preview_scroll.offset().y,
+            )
         }
-        .max(1.);
-        let fraction = (f32::from(position.y - bounds.origin.y) / height).clamp(0., 1.);
+    }
+
+    fn viewport(&self, cx: &App) -> (f32, f32) {
         if self.preview {
-            let (max, visible) = if let Some(list) = &self.preview_list {
-                (
-                    list.max_offset_for_scrollbar().y,
-                    list.viewport_bounds().size.height,
-                )
-            } else {
-                (
-                    self.preview_scroll.max_offset().y,
-                    self.preview_scroll.bounds().size.height,
-                )
-            };
-            let offset = ((max + visible) * fraction - visible / 2.)
+            let (visible, maximum, offset) = self.preview_metrics();
+            scroll_viewport(visible, maximum, offset)
+        } else {
+            let range = self.source.read(cx).visible_row_range().unwrap_or(0..1);
+            let total = self.geometry.len().max(1) as f32;
+            (range.start as f32 / total, range.len() as f32 / total)
+        }
+    }
+
+    fn seek(&self, position: Point<Pixels>, drag: MinimapDrag, cx: &mut Context<Self>) {
+        let bounds = self.bounds.get();
+        let y = position.y - bounds.origin.y;
+        let fraction = match drag {
+            MinimapDrag::Overview => {
+                track_fraction(y, px(minimap_height(bounds, self.geometry.len())))
+            }
+            MinimapDrag::Rail { grab } => {
+                let thumb = rail_thumb(bounds, self.viewport(cx));
+                track_fraction(y - grab.min(thumb.height), thumb.travel)
+            }
+        };
+        if self.preview {
+            let (visible, maximum, _) = self.preview_metrics();
+            let offset = ((maximum + visible) * fraction - visible / 2.)
                 .max(px(0.))
-                .min(max);
+                .min(maximum);
             if let Some(list) = &self.preview_list {
                 list.set_offset_from_scrollbar(point(px(0.), -offset));
             } else {
@@ -298,10 +418,17 @@ impl Minimap {
             }
             cx.notify();
         } else {
+            let total = self.geometry.len().max(1) as f32;
             self.source.update(cx, |state, cx| {
                 let line_height = state.line_height().unwrap_or(px(20.));
                 let visible = state.visible_row_range().map_or(1, |r| r.len()) as f32;
-                let row = (fraction * total - visible / 2.).max(0.);
+                let row = if fraction >= 1. {
+                    total
+                } else if matches!(drag, MinimapDrag::Rail { .. }) {
+                    fraction * (total - visible).max(0.)
+                } else {
+                    (fraction * total - visible / 2.).max(0.)
+                };
                 state.set_scroll_offset(point(state.scroll_offset().x, -line_height * row), cx);
             });
         }
@@ -313,9 +440,8 @@ impl Render for Minimap {
         let lines = self.geometry.snapshot();
         let line_count = self.geometry.len();
         let bounds_cell = self.bounds.clone();
-        let source = self.source.clone();
-        let scroll = self.preview_scroll.clone();
-        let preview_list = self.preview_list.clone();
+        let dragging = self.dragging.clone();
+        let owner = cx.entity().downgrade();
         let preview = self.preview;
         let colors = (!preview).then_some(self.code_colors).flatten();
         let (background, foreground) =
@@ -335,53 +461,31 @@ impl Render for Minimap {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &MouseDownEvent, _, cx| {
-                    view.dragging = true;
-                    view.seek(event.position, cx);
+                    let viewport = (!view.preview).then(|| view.viewport(cx));
+                    if let Some(drag) =
+                        begin_drag(&view.dragging, view.bounds.get(), event.position, viewport)
+                    {
+                        view.seek(event.position, drag, cx);
+                    }
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|view, _, _, _| view.dragging = false),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|view, _, _, _| view.dragging = false),
-            )
-            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
-                if view.dragging && event.pressed_button == Some(MouseButton::Left) {
-                    view.seek(event.position, cx);
-                }
-            }))
             .child(
                 canvas(
                     move |bounds, _, _| {
                         bounds_cell.set(bounds);
                     },
                     move |bounds, _, window, cx| {
-                        let total = line_count.max(1) as f32;
+                        let owner_drag = owner.clone();
+                        track_drag(window, &dragging, move |position, drag, cx| {
+                            let _ = owner_drag.update(cx, |view, cx| view.seek(position, drag, cx));
+                        });
                         let height = minimap_height(bounds, line_count);
                         paint_rows(window, bounds, line_count, height, foreground, |index| {
                             lines.as_ref().and_then(|lines| lines.get(index))
                         });
-                        let (start, length) = if preview {
-                            let (visible, maximum, offset) = if let Some(list) = &preview_list {
-                                (
-                                    list.viewport_bounds().size.height,
-                                    list.max_offset_for_scrollbar().y,
-                                    list.scroll_px_offset_for_scrollbar().y,
-                                )
-                            } else {
-                                (
-                                    scroll.bounds().size.height,
-                                    scroll.max_offset().y,
-                                    scroll.offset().y,
-                                )
-                            };
-                            scroll_viewport(visible, maximum, offset)
-                        } else {
-                            let range = source.read(cx).visible_row_range().unwrap_or(0..1);
-                            (range.start as f32 / total, range.len() as f32 / total)
-                        };
+                        let (start, length) = owner
+                            .upgrade()
+                            .map_or((0., 1.), |view| view.read(cx).viewport(cx));
                         paint_viewport(window, bounds, height, (start, length), viewport);
                         if !preview {
                             paint_rail(window, bounds, (start, length), foreground);
