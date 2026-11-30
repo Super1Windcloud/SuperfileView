@@ -109,6 +109,7 @@ impl Reader {
             projection,
             renderer,
         };
+        reader.bind_json_menu(cx);
         reader.restore_default_preview(cx);
         reader
     }
@@ -197,6 +198,7 @@ impl Reader {
             projection,
             renderer: Renderer::Paged { html, view, saving },
         };
+        reader.bind_json_menu(cx);
         reader.restore_default_preview(cx);
         reader
     }

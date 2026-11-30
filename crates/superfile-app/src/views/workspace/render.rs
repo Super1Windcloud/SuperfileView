@@ -163,6 +163,9 @@ impl Render for Workspace {
                                     }),
                             );
                         }
+                        if let Some(reader) = workspace.read(cx).active_reader() {
+                            menu = reader.json_preview_menu(menu, cx);
+                        }
                     }
                     menu
                 })

@@ -360,18 +360,28 @@ impl Reader {
         }
         let _scope =
             superfile_services::diagnostics::FileScope::enter(&self.document.path, "render");
-        let content = self.render_content(open, cx);
         let hide_structured_controls = self.projection.as_ref().is_some_and(|view| {
             view.visible() && (view.is_openapi() || view.table_format().is_some())
         });
+        if let Some(controls) = &self.structured_controls {
+            let blocked = matches!(&self.renderer, Renderer::Paged { .. }) && self.is_dirty();
+            controls.update(cx, |controls, _| controls.blocked = blocked);
+        }
+        let content = self.render_content(open, cx);
         let content = if let Some(controls) = &self.structured_controls
             && !hide_structured_controls
         {
-            let blocked = matches!(&self.renderer, Renderer::Paged { .. }) && self.is_dirty();
-            controls.update(cx, |controls, _| controls.blocked = blocked);
+            let graph = controls.downgrade();
+            let format = graph.clone();
             div()
                 .relative()
                 .size_full()
+                .on_action(move |_: &json_format::OpenGraph, window, cx| {
+                    let _ = graph.update(cx, |view, cx| view.toggle_graph(window, cx));
+                })
+                .on_action(move |_: &json_format::FormatJson, window, cx| {
+                    let _ = format.update(cx, |view, cx| view.format(window, cx));
+                })
                 .child(content)
                 .child(controls.clone())
                 .into_any_element()
@@ -389,6 +399,43 @@ impl Reader {
         }
         .into_any_element()
     }
+
+    fn bind_json_menu(&mut self, cx: &mut App) {
+        let controls = self
+            .structured_controls
+            .as_ref()
+            .filter(|controls| controls.read(cx).menu_only)
+            .map(Entity::downgrade);
+        match &mut self.renderer {
+            Renderer::Source(source) => source.json_controls = controls,
+            Renderer::Markup(markup) => markup.source.json_controls = controls,
+            Renderer::Paged { view, .. } => view.update(cx, |view, _| {
+                if let Some(source) = &mut view.source_editor {
+                    source.json_controls = controls.clone();
+                }
+                view.json_controls = controls;
+            }),
+            Renderer::Surface(_) => {}
+        }
+    }
+
+    pub(super) fn json_preview_menu(
+        &self,
+        menu: gpui_kit::component::menu::PopupMenu,
+        cx: &App,
+    ) -> gpui_kit::component::menu::PopupMenu {
+        if self.is_openapi() {
+            return menu;
+        }
+        let Some(controls) = &self.structured_controls else {
+            return menu;
+        };
+        match controls.read(cx).menu(cx) {
+            Some(actions) => actions.popup(menu.separator(), controls.downgrade()),
+            None => menu,
+        }
+    }
+
     fn render_content(&mut self, open: OpenLink, cx: &mut App) -> AnyElement {
         if let Some(content) = self.projection.as_ref().and_then(Projection::render) {
             return content;

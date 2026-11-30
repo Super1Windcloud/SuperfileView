@@ -1,13 +1,65 @@
 use crate::app::reader_jobs::{self, JobClass, Priority};
 use gpui_kit::{
-    component::{ActiveTheme, Disableable, Sizable, button::Button, h_flex, input::EditorState},
+    component::{
+        ActiveTheme, Disableable, Sizable, WindowExt,
+        button::Button,
+        h_flex,
+        input::EditorState,
+        menu::{PopupMenu, PopupMenuItem},
+        native_menu::NativeMenu,
+        notification::Notification,
+    },
     *,
 };
 use superfile_services::locale::tr;
 
+actions!(structured_document, [OpenGraph, FormatJson]);
+
+#[derive(Clone, Copy)]
+pub(super) struct JsonMenu {
+    graph_disabled: bool,
+    format_disabled: Option<bool>,
+}
+
+impl JsonMenu {
+    pub(super) fn native(self, menu: NativeMenu) -> NativeMenu {
+        let menu = menu.separator().menu_with_disabled(
+            tr("Interactive graph"),
+            self.graph_disabled,
+            Box::new(OpenGraph),
+        );
+        match self.format_disabled {
+            Some(disabled) => menu.menu_with_disabled(tr("Format"), disabled, Box::new(FormatJson)),
+            None => menu,
+        }
+    }
+
+    pub(super) fn popup(self, menu: PopupMenu, controls: WeakEntity<JsonFormat>) -> PopupMenu {
+        let graph = controls.clone();
+        let menu = menu.item(
+            PopupMenuItem::new(tr("Interactive graph"))
+                .disabled(self.graph_disabled)
+                .on_click(move |_, window, cx| {
+                    let _ = graph.update(cx, |view, cx| view.toggle_graph(window, cx));
+                }),
+        );
+        match self.format_disabled {
+            Some(disabled) => menu.item(
+                PopupMenuItem::new(tr("Format"))
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| {
+                        let _ = controls.update(cx, |view, cx| view.format(window, cx));
+                    }),
+            ),
+            None => menu,
+        }
+    }
+}
+
 pub(super) struct JsonFormat {
     editor: Option<Entity<EditorState>>,
     path: std::path::PathBuf,
+    pub(super) menu_only: bool,
     graph: Option<Entity<super::xmind::GraphReader>>,
     pub(super) visible: bool,
     focus: Option<FocusHandle>,
@@ -19,9 +71,15 @@ pub(super) struct JsonFormat {
 }
 impl JsonFormat {
     pub fn new(path: std::path::PathBuf, editor: Option<Entity<EditorState>>) -> Self {
+        let menu_only =
+            superfile_services::documents::presentation::TextPresentation::for_path(&path)
+                .json_dialect
+                .is_some()
+                || superfile_services::json::can_format(&path);
         Self {
             editor,
             path,
+            menu_only,
             graph: None,
             visible: false,
             focus: None,
@@ -32,6 +90,19 @@ impl JsonFormat {
             error: None,
         }
     }
+    pub(super) fn menu(&self, cx: &App) -> Option<JsonMenu> {
+        (self.menu_only && !self.visible).then(|| JsonMenu {
+            graph_disabled: self.blocked,
+            format_disabled: self
+                .editor
+                .as_ref()
+                .filter(|_| superfile_services::json::can_format(&self.path))
+                .map(|editor| {
+                    self.task.is_some()
+                        || !editor.read(cx).context_menu_capabilities().is_editable()
+                }),
+        })
+    }
     pub(super) fn close_graph(&mut self) {
         self.visible = false;
         self.graph = None;
@@ -39,11 +110,14 @@ impl JsonFormat {
         self.graph_task = None;
     }
 
-    fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor.clone() else {
             return;
         };
-        if self.task.is_some() || !editor.read(cx).context_menu_capabilities().is_editable() {
+        if !superfile_services::json::can_format(&self.path)
+            || self.task.is_some()
+            || !editor.read(cx).context_menu_capabilities().is_editable()
+        {
             return;
         }
         let original = editor.read(cx).value().to_string();
@@ -84,6 +158,11 @@ impl JsonFormat {
                     }
                     Err(error) => view.error = Some(format!("{}: {error}", tr("Invalid JSON"))),
                 }
+                if view.menu_only
+                    && let Some(error) = view.error.take()
+                {
+                    window.push_notification(Notification::error(error), cx);
+                }
                 cx.notify();
             });
         }));
@@ -91,12 +170,9 @@ impl JsonFormat {
     }
 }
 impl JsonFormat {
-    fn toggle_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.visible {
-            self.visible = false;
-            self.graph = None;
-            self.cancel = None;
-            self.graph_task = None;
+            self.close_graph();
             if let Some(editor) = &self.editor {
                 editor.update(cx, |editor, cx| editor.focus(window, cx));
             }
@@ -150,11 +226,9 @@ impl JsonFormat {
 }
 impl Render for JsonFormat {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_format = superfile_services::json::can_format(&self.path)
-            && self
-                .editor
-                .as_ref()
-                .is_some_and(|e| e.read(cx).context_menu_capabilities().is_editable());
+        if self.menu_only && !self.visible {
+            return div().into_any_element();
+        }
         let mut buttons = h_flex().gap_2().items_center().child(
             Button::new("graph-mode")
                 .small()
@@ -166,15 +240,6 @@ impl Render for JsonFormat {
                 }))
                 .on_click(cx.listener(|view, _, window, cx| view.toggle_graph(window, cx))),
         );
-        if !self.visible && can_format {
-            buttons = buttons.child(
-                Button::new("format-json")
-                    .small()
-                    .label(tr("Format"))
-                    .disabled(self.task.is_some())
-                    .on_click(cx.listener(|view, _, window, cx| view.format(window, cx))),
-            );
-        }
         if let Some(graph) = self.graph.clone().filter(|_| self.visible) {
             for (id, label, action) in [
                 ("graph-out", "−", 0),

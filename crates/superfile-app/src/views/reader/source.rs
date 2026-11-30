@@ -24,6 +24,7 @@ pub(super) struct SourceReader {
     pub edit: crate::app::edit_session::EditSession,
     pub minimap: Entity<Minimap>,
     pub find: Entity<super::find::FindBar>,
+    pub(super) json_controls: Option<WeakEntity<super::json_format::JsonFormat>>,
     font_size: Option<Pixels>,
     code_page: bool,
     _minimap_subscription: Subscription,
@@ -73,6 +74,7 @@ impl SourceReader {
             edit,
             minimap,
             find,
+            json_controls: None,
             font_size: None,
             code_page: false,
             _minimap_subscription: subscription,
@@ -113,6 +115,12 @@ impl SourceReader {
         let capabilities = state.context_menu_capabilities();
         let menu_editable = capabilities.is_editable();
         let menu_copyable = capabilities.is_copyable();
+        let json_menu = self
+            .json_controls
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .and_then(|controls| controls.read(cx).menu(cx));
+        let json_menu = json_menu.map(|menu| (menu, state.focus_handle(cx)));
         let palette = match state.language_name().as_ref() {
             "json" => Some(code_theme::json(cx)),
             "plain" if !self.code_page => None,
@@ -124,8 +132,15 @@ impl SourceReader {
         let editor = code_theme::editor(
             Editor::new(editor_state)
                 .text_size(font_size)
-                .context_menu(move |menu, _, _| {
-                    super::editor_menu(menu, menu_editable, menu_copyable)
+                .context_menu(move |menu, window, cx| {
+                    let menu = super::editor_menu(menu, menu_editable, menu_copyable);
+                    match &json_menu {
+                        Some((actions, focus)) => {
+                            window.focus(focus, cx);
+                            actions.native(menu)
+                        }
+                        None => menu,
+                    }
                 })
                 .readonly(self.edit.is_readonly() || self.edit.is_locked())
                 .appearance(false)

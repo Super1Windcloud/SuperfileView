@@ -71,6 +71,7 @@ impl Reader {
             .then(|| {
                 cx.new(|_| json_format::JsonFormat::new(self.document.path.clone(), self.editor()))
             });
+        self.bind_json_menu(cx);
         self.document.draft_directory = None;
         if let Some(editor) = self.editor() {
             let language = source::language(&self.document.path);
@@ -161,11 +162,11 @@ impl Reader {
 #[cfg(test)]
 mod editing_tests {
     use super::SourceReader;
-    use super::{Reader, Renderer};
+    use super::{Reader, Renderer, json_format};
     use gpui_kit::ScrollHandle;
     use gpui_kit::{
-        App, AppContext, Bounds, Context, Entity, IntoElement, Point, Render, TestAppContext,
-        Window, WindowBounds, WindowOptions, px, size, test::TestWindowExt,
+        App, AppContext, Bounds, Context, Entity, Focusable, IntoElement, Point, Render,
+        TestAppContext, Window, WindowBounds, WindowOptions, px, size, test::TestWindowExt,
     };
     use superfile_core::{Document, DocumentKind};
 
@@ -515,5 +516,54 @@ mod editing_tests {
                 assert_eq!(reader.editor().unwrap().read(cx).value().as_ref(), original);
             });
         }
+    }
+
+    #[gpui_kit::test]
+    fn json_editor_menu_actions_open_the_graph_and_format_the_source(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.json");
+        let (handle, view) = open(cx, |window, cx| {
+            Reader::new(
+                Document {
+                    kind: DocumentKind::from_path(&path),
+                    path,
+                    text: r#"{"z":1.00,"a":2}"#.into(),
+                },
+                window,
+                cx,
+            )
+        });
+        let editor = cx.update(|cx| view.read(cx).0.editor().unwrap());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("graph-mode").is_none());
+            assert!(window.try_find("format-json").is_none());
+            window.right_click(("input", editor.entity_id()), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            assert!(editor.read(cx).focus_handle(cx).is_focused(window));
+            window.dispatch_action(Box::new(json_format::OpenGraph), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("graph-mode").is_some());
+            let controls = view.read(cx).0.structured_controls.clone().unwrap();
+            controls.update(cx, |view, cx| view.toggle_graph(window, cx));
+            window.render_frame(cx);
+            assert!(window.try_find("graph-mode").is_none());
+            window.dispatch_action(Box::new(json_format::FormatJson), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                editor.read(cx).value().as_ref(),
+                "{ \"z\": 1.00, \"a\": 2 }\n"
+            );
+        });
     }
 }

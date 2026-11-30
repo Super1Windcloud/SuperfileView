@@ -1,6 +1,6 @@
 use crate::app::reader_jobs::{self, JobClass, Priority};
 use gpui_kit::{
-    component::{ActiveTheme, Disableable, button::Button, h_flex, v_flex},
+    component::{ActiveTheme, Disableable, button::Button, h_flex, menu::ContextMenuExt, v_flex},
     prelude::FluentBuilder,
     *,
 };
@@ -21,6 +21,7 @@ pub(super) struct PagedReader {
     resume_scroll: Point<Pixels>,
     text_scale: f32,
     pub source_editor: Option<super::source::SourceReader>,
+    pub(super) json_controls: Option<WeakEntity<super::json_format::JsonFormat>>,
     pub controls_bottom: Pixels,
     pub return_to_preview: Option<PreviewAction>,
     pub saving: std::rc::Rc<std::cell::Cell<bool>>,
@@ -84,6 +85,7 @@ impl PagedReader {
             text_scale: 1.,
             _source_owner: page.owner.take(),
             source_editor,
+            json_controls: None,
             controls_bottom: px(16.),
             return_to_preview: None,
             saving: std::rc::Rc::new(std::cell::Cell::new(false)),
@@ -423,6 +425,31 @@ impl PagedReader {
         cx.notify();
     }
 }
+impl PagedReader {
+    fn read_only_context_menu(&self, content: AnyElement, cx: &App) -> AnyElement {
+        let Some(controls) = self.json_controls.as_ref().and_then(WeakEntity::upgrade) else {
+            return content;
+        };
+        if controls.read(cx).menu(cx).is_none() {
+            return content;
+        }
+        let controls = controls.downgrade();
+        div()
+            .size_full()
+            .child(content)
+            .context_menu(move |menu, _, cx| {
+                let Some(controls) = controls.upgrade() else {
+                    return menu;
+                };
+                match controls.read(cx).menu(cx) {
+                    Some(actions) => actions.popup(menu, controls.downgrade()),
+                    None => menu,
+                }
+            })
+            .into_any_element()
+    }
+}
+
 impl Render for PagedReader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.task.is_some() || self.saving.get();
@@ -434,9 +461,10 @@ impl Render for PagedReader {
         self.set_text_scale(scale);
         let row_height = px(22.) * scale;
         if self.continuous.is_some() {
-            return self.render_continuous(font_size, row_height, cx);
+            let content = self.render_continuous(font_size, row_height, cx);
+            return self.read_only_context_menu(content, cx);
         }
-        v_flex()
+        let content = v_flex()
             .relative()
             .size_full()
             .min_h_0()
@@ -601,7 +629,12 @@ impl Render for PagedReader {
                 self.controls_bottom,
                 cx,
             ))
-            .into_any_element()
+            .into_any_element();
+        if self.source_editor.is_some() {
+            content
+        } else {
+            self.read_only_context_menu(content, cx)
+        }
     }
 }
 
