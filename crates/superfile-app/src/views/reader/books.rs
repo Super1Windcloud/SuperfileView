@@ -498,10 +498,6 @@ impl crate::views::reader::contract::ReaderView for BookSurface {
     fn set_active(&self, active: bool, cx: &mut App) {
         self.view.update(cx, |view, cx| view.set_active(active, cx));
     }
-    fn bind_window(&self, window: &mut Window, cx: &mut App) {
-        self.view
-            .update(cx, |reader, cx| reader.bind_window(window, cx));
-    }
     fn operations(&self) -> crate::views::reader::contract::ReaderOperations<'_> {
         crate::views::reader::contract::ReaderOperations {
             persistence: Some(self),

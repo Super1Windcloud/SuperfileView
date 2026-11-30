@@ -199,7 +199,7 @@ impl Workspace {
 
     pub(crate) fn did_trash(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.incoming_files
-            .retain(|queued| !queued.starts_with(path));
+            .retain(|queued| !queued.path().starts_with(path));
         self.results.retain(|result| !result.starts_with(path));
         if !self
             .readers()

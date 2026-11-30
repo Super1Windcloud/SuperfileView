@@ -695,7 +695,7 @@ impl Workspace {
                         host.select(&id, window, cx);
                         return;
                     }
-                    let destination = host.append(None, None, window, cx);
+                    let destination = host.create_slot(None, None, window, cx);
                     destination.update(cx, |view, cx| {
                         view.recent_id = id;
                         view.remote = Some(session);
@@ -738,7 +738,7 @@ impl Workspace {
             return;
         };
         let path = session.remote_path(&path).unwrap_or(path);
-        if self.pending_open_path() == Some(&path) {
+        if self.pending_open_path() == Some(path.as_path()) {
             return;
         }
         if let Some(index) = self.tabs.iter().position(|tab| {

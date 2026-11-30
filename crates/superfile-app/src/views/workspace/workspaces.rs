@@ -65,6 +65,10 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn is_remote_workspace(&self) -> bool {
+        superfile_services::remote::is_remote_id(&self.recent_id)
+    }
+
     pub(crate) fn open_workspace_path(
         &mut self,
         path: std::path::PathBuf,

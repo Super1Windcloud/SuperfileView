@@ -68,9 +68,7 @@ mod tests {
     };
 
     #[gpui_kit::test]
-    fn recent_file_and_folder_rows_open_and_preserve_the_previous_workspace(
-        cx: &mut TestAppContext,
-    ) {
+    fn recent_file_and_folder_rows_open_in_the_same_workspace(cx: &mut TestAppContext) {
         use crate::app::recent_paths::{History, RecentPaths};
         use crate::views::workspace_window::WorkspaceWindow;
         let directory = tempfile::tempdir().unwrap();
@@ -130,7 +128,7 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         cx.update(|cx| {
-            assert_eq!(host.read(cx).slots.len(), 2);
+            assert_eq!(host.read(cx).slots.len(), 1);
             let active = host.read(cx).active;
             assert_eq!(
                 host.read(cx).slots[active]

@@ -279,23 +279,6 @@ impl Reader {
         }
     }
 
-    pub(crate) fn can_move_to_window(&self, cx: &App) -> bool {
-        self.structured_controls
-            .as_ref()
-            .is_none_or(|controls| controls.read(cx).can_move_to_window())
-            && match &self.renderer {
-                Renderer::Paged { view, .. } => view.read(cx).can_move_to_window(),
-                Renderer::Surface(view) => view.can_move_to_window(cx),
-                _ => true,
-            }
-    }
-
-    pub(crate) fn bind_window(&self, window: &mut Window, cx: &mut App) {
-        if let Renderer::Surface(view) = &self.renderer {
-            view.bind_window(window, cx);
-        }
-    }
-
     pub fn deactivate(&self, cx: &mut App) {
         if self.active.replace(Some(false)) == Some(false) {
             return;

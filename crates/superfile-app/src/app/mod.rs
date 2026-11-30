@@ -846,7 +846,9 @@ fn open_file_in_active_workspace(path: std::path::PathBuf, cx: &mut App) {
         handle
             .update(cx, |_, window, cx| {
                 view.update(cx, |v, cx| {
-                    v.is_visible_workspace(cx) && v.open_system_file(path.clone(), window, cx)
+                    !v.is_remote_workspace()
+                        && v.is_visible_workspace(cx)
+                        && v.open_system_file(path.clone(), window, cx)
                 })
                 .unwrap_or(false)
             })
@@ -907,7 +909,9 @@ fn open_cli_url(url: &url::Url, cx: &mut App) -> bool {
         let target = if request.new_window {
             open_detached_window(cx).ok()
         } else {
-            active_visible_workspace(cx).or_else(|| open_detached_window(cx).ok())
+            active_visible_workspace(cx)
+                .filter(|(view, _)| !view.read(cx).is_remote_workspace())
+                .or_else(|| open_detached_window(cx).ok())
         };
         if let Some((view, handle)) = target {
             let _ = handle.update(cx, |_, window, cx| {
@@ -1013,7 +1017,9 @@ fn open_folder_workspace(
         };
         let id = host.read(cx).slots.iter().find_map(|slot| {
             let workspace = slot.view.read(cx).workspace_descriptor();
-            (workspace.folders.as_slice() == [path.clone()]).then_some(workspace.id)
+            (!superfile_services::remote::is_remote_id(&workspace.id)
+                && workspace.folders.contains(&path))
+            .then_some(workspace.id)
         });
         if let Some(id) = id {
             let _ = handle.update(cx, |_, window, cx| {
@@ -1126,8 +1132,7 @@ fn open_workspace_session(
     session: Option<superfile_core::session::WorkspaceSession>,
     cx: &mut App,
 ) {
-    // Keep a single OS window. New Window, CLI --new, and a second saved
-    // window group all become workspace slots in the window already open.
+    // The existing window hosts one local workspace for incoming files and roots.
     if existing_workspace_host(cx).is_some() {
         if append_workspace(path, session, cx).is_none() {
             log::error!("Cannot reuse the Superfile window");
@@ -1324,8 +1329,7 @@ mod window_tests {
             vec![alpha_path.clone()]
         );
 
-        // Forwarding a different folder adds a workspace tab in the same window instead
-        // of overwriting dir_a.
+        // A second folder adds a root and keeps dir_a's tabs in the same workspace.
         let url_b = superfile_services::instance::launch_url(&dir_b_path).unwrap();
         cx.update(|cx| super::open_system_files(vec![url_b], cx));
         cx.run_until_parked();
@@ -1340,10 +1344,14 @@ mod window_tests {
                 .slots
                 .len()
         });
-        assert_eq!(slots, 2);
+        assert_eq!(slots, 1);
+        assert_eq!(
+            cx.update(|cx| view.read(cx).workspace_descriptor().folders),
+            [dir_a_path.clone(), dir_b_path.clone()]
+        );
         assert_eq!(
             cx.update(|cx| view.read(cx).open_document_paths()),
-            vec![alpha_path]
+            vec![alpha_path.clone()]
         );
 
         // `--add` adds a folder root into the currently active workspace rather than creating a slot.
@@ -1365,7 +1373,8 @@ mod window_tests {
         });
         assert!(active_folders.contains(&add_path));
 
-        // `--new` adds a workspace slot in the only window.
+        // A legacy `--new` file request opens another tab in the same workspace.
+        let beta_path = dir_b_path.join("beta.txt");
         let windows_before = cx.update(|cx| cx.windows().len());
         let slots_before = cx.update(|cx| {
             view.read(cx)
@@ -1382,7 +1391,7 @@ mod window_tests {
             &superfile_services::cli::CliOpenRequest {
                 new_window: true,
                 add: false,
-                urls: vec![],
+                urls: vec![superfile_services::instance::launch_url(&beta_path).unwrap()],
             },
         )
         .unwrap();
@@ -1401,7 +1410,11 @@ mod window_tests {
                     .slots
                     .len()
             }),
-            slots_before + 1
+            slots_before
+        );
+        assert_eq!(
+            cx.update(|cx| view.read(cx).open_document_paths()),
+            [beta_path, alpha_path]
         );
     }
 

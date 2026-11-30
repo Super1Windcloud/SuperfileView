@@ -12,15 +12,10 @@ impl Workspace {
             session.show_home = self.is_home();
             for reader in self.readers() {
                 let tab = reader.session_tab(cx);
-                let path = |tab: &SessionTab| match tab {
-                    SessionTab::File { path, .. } | SessionTab::Playlist { path, .. } => {
-                        path.clone()
-                    }
-                };
                 if !session
                     .tabs
                     .iter()
-                    .any(|existing| path(existing) == path(&tab))
+                    .any(|existing| existing.path() == tab.path())
                 {
                     session.tabs.push(tab);
                 }
@@ -102,6 +97,28 @@ impl Workspace {
     }
     pub(crate) fn take_preference_write(&mut self) -> Option<Task<()>> {
         self.preference_task.take()
+    }
+
+    pub(super) fn add_restored_tab(
+        &mut self,
+        descriptor: &SessionTab,
+        loaded: anyhow::Result<superfile_services::documents::Content>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut reader = match loaded {
+            Ok(content) => Reader::from_restored_content(content, window, cx),
+            Err(error) => {
+                Reader::unavailable(descriptor.path().to_path_buf(), (&error).into(), window, cx)
+            }
+        };
+        if let SessionTab::File { preview, .. } = descriptor {
+            reader.set_preview(*preview, cx);
+        }
+        reader.set_word_wrap(self.word_wrap, window, cx);
+        reader.set_editing_locked(self.editing_locked, cx);
+        reader.report_opened("restore");
+        self.tabs.push(Tab::document(reader));
     }
 
     pub(crate) fn restore_update_session(
@@ -198,21 +215,7 @@ impl Workspace {
                 .await;
                 if view
                     .update_in(cx, |view, window, cx| {
-                        let mut reader = match loaded {
-                            Ok(content) => Reader::from_restored_content(content, window, cx),
-                            Err(error) => Reader::unavailable(
-                                tab_path(&descriptor),
-                                (&error).into(),
-                                window,
-                                cx,
-                            ),
-                        };
-                        if let SessionTab::File { preview, .. } = descriptor {
-                            reader.set_preview(preview, cx);
-                        }
-                        reader.set_word_wrap(view.word_wrap, window, cx);
-                        reader.report_opened("restore");
-                        view.tabs.push(Tab::document(reader));
+                        view.add_restored_tab(&descriptor, loaded, window, cx);
                         if view
                             .active_tab()
                             .is_none_or(|tab| matches!(tab, Tab::Document(_) | Tab::Start))
@@ -264,11 +267,6 @@ impl Workspace {
                 cx.notify();
             });
         }));
-    }
-}
-fn tab_path(tab: &SessionTab) -> std::path::PathBuf {
-    match tab {
-        SessionTab::File { path, .. } | SessionTab::Playlist { path, .. } => path.clone(),
     }
 }
 

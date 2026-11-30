@@ -1,6 +1,6 @@
 //! Persistent workspace descriptions shared by normal startup and update recovery.
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -8,6 +8,15 @@ pub enum SessionTab {
     File { path: PathBuf, preview: bool },
     Playlist { path: PathBuf, shuffle: bool },
 }
+
+impl SessionTab {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::File { path, .. } | Self::Playlist { path, .. } => path,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSession {
     pub roots: Vec<PathBuf>,

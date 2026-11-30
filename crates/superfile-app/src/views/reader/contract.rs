@@ -47,10 +47,6 @@ pub trait ReaderView {
     fn operations(&self) -> ReaderOperations<'_> {
         ReaderOperations::default()
     }
-    fn can_move_to_window(&self, _cx: &App) -> bool {
-        true
-    }
-    fn bind_window(&self, _window: &mut Window, _cx: &mut App) {}
     fn set_active(&self, _active: bool, _cx: &mut App) {}
     fn is_unavailable(&self) -> bool {
         false

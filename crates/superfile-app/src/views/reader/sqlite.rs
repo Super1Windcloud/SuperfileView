@@ -430,9 +430,6 @@ impl SqliteReader {
         }));
         self.sync(cx);
     }
-    pub(super) fn can_move_to_window(&self) -> bool {
-        self.detail_task.is_none() && self.refresh_task.is_none()
-    }
     pub(super) fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.view
             .update(cx, |view, cx| view.bind_window(window, cx));
@@ -833,12 +830,6 @@ impl crate::views::reader::contract::ReaderView for super::surface::SurfaceEntit
     }
     fn render(&mut self, _cx: &mut App) -> AnyElement {
         self.0.clone().into_any_element()
-    }
-    fn can_move_to_window(&self, cx: &App) -> bool {
-        self.read(cx).can_move_to_window()
-    }
-    fn bind_window(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |view, cx| view.bind_window(window, cx));
     }
     fn set_active(&self, active: bool, cx: &mut App) {
         self.update(cx, |view, cx| view.set_active(active, cx));

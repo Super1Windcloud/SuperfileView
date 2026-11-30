@@ -8,7 +8,7 @@ pub(crate) struct WorkspaceSlot {
     pub workspace: RecentWorkspace,
 }
 
-/// Owns independent reader/editor lifetimes for every workspace in one window.
+/// Owns the local workspace and any independent SSH sessions in the window.
 pub(crate) struct WorkspaceWindow {
     pub slots: Vec<WorkspaceSlot>,
     pub active: usize,
@@ -36,6 +36,37 @@ impl WorkspaceWindow {
     }
 
     pub fn append(
+        &mut self,
+        path: Option<std::path::PathBuf>,
+        session: Option<WorkspaceSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Workspace> {
+        if session
+            .as_ref()
+            .is_none_or(|session| !crate::app::workspace_sessions::is_remote_session(session))
+            && let Some(slot) = self
+                .slots
+                .iter()
+                .find(|slot| !superfile_services::remote::is_remote_id(&slot.workspace.id))
+        {
+            let id = slot.workspace.id.clone();
+            let view = slot.view.clone();
+            self.select(&id, window, cx);
+            view.update(cx, |view, cx| {
+                if let Some(session) = session {
+                    view.add_saved_workspace(session, window, cx);
+                }
+                if let Some(path) = path {
+                    view.open_system_file(path, window, cx);
+                }
+            });
+            return view;
+        }
+        self.create_slot(path, session, window, cx)
+    }
+
+    pub(super) fn create_slot(
         &mut self,
         path: Option<std::path::PathBuf>,
         session: Option<WorkspaceSession>,
@@ -221,12 +252,7 @@ impl WorkspaceWindow {
         if let Some(id) = self
             .slots
             .iter()
-            .find(|slot| {
-                slot.workspace.id == workspace.id
-                    || (!superfile_services::remote::is_remote_id(&workspace.id)
-                        && !superfile_services::remote::is_remote_id(&slot.workspace.id)
-                        && slot.workspace.folders == workspace.folders)
-            })
+            .find(|slot| slot.workspace.id == workspace.id)
             .map(|slot| slot.workspace.id.clone())
         {
             self.select(&id, window, cx);

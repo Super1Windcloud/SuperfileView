@@ -32,9 +32,6 @@ impl JsonFormat {
             error: None,
         }
     }
-    pub(super) fn can_move_to_window(&self) -> bool {
-        self.task.is_none()
-    }
     pub(super) fn close_graph(&mut self) {
         self.visible = false;
         self.graph = None;

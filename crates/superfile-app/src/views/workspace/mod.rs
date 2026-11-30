@@ -59,11 +59,6 @@ impl Tab {
     pub(super) fn is_dirty(&self) -> bool {
         self.as_reader().is_some_and(Reader::is_dirty)
     }
-
-    pub(super) fn can_move_to_window(&self, cx: &App) -> bool {
-        self.as_reader()
-            .is_some_and(|reader| reader.can_move_to_window(cx))
-    }
 }
 
 const DEFAULT_SIDEBAR_RATIO: f32 = 0.20;
@@ -129,7 +124,7 @@ pub struct Workspace {
     loading: bool,
     loading_path: Option<PathBuf>,
     load_task: Option<Task<()>>,
-    incoming_files: std::collections::VecDeque<PathBuf>,
+    incoming_files: std::collections::VecDeque<loading::IncomingFile>,
     incoming_file_task: Option<Task<()>>,
     picker_task: Option<Task<()>>,
     file_sharing: sharing::FileSharing,

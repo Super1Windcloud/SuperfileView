@@ -5,13 +5,30 @@ use crate::views::{
     reader::Reader,
 };
 use gpui_kit::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use superfile_core::session::{SessionTab, WorkspaceSession};
 pub(super) use superfile_services::documents::{Content, read_content_cancellable};
 use superfile_services::workspace::{FolderSnapshot, open_folder_cancellable};
 
 enum Opened {
     Folder(FolderSnapshot),
     File(PathBuf, anyhow::Result<Box<Content>>),
+    Restored(SessionTab, anyhow::Result<Box<Content>>),
+}
+
+#[derive(Clone)]
+pub(super) enum IncomingFile {
+    Path(PathBuf),
+    SavedTab(SessionTab),
+}
+
+impl IncomingFile {
+    pub(super) fn path(&self) -> &Path {
+        match self {
+            Self::Path(path) => path,
+            Self::SavedTab(tab) => tab.path(),
+        }
+    }
 }
 
 async fn load_folder_paths(
@@ -38,11 +55,11 @@ async fn load_folder_paths(
 }
 
 impl Workspace {
-    pub(super) fn pending_open_path(&self) -> Option<&PathBuf> {
+    pub(super) fn pending_open_path(&self) -> Option<&Path> {
         if self.loading {
-            self.loading_path.as_ref()
+            self.loading_path.as_deref()
         } else if self.incoming_file_task.is_some() {
-            self.incoming_files.front()
+            self.incoming_files.front().map(IncomingFile::path)
         } else {
             None
         }
@@ -179,12 +196,43 @@ impl Workspace {
             self.offer_external_association(&path, window, cx);
             return true;
         }
-        if !self.incoming_files.contains(&path) {
-            self.incoming_files.push_back(path);
-        }
+        self.enqueue_incoming(IncomingFile::Path(path));
         self.load_incoming_file(window, cx);
         window.activate_window();
         true
+    }
+
+    fn enqueue_incoming(&mut self, incoming: IncomingFile) {
+        if !self
+            .incoming_files
+            .iter()
+            .any(|file| file.path() == incoming.path())
+        {
+            self.incoming_files.push_back(incoming);
+        }
+    }
+
+    pub(crate) fn add_saved_workspace(
+        &mut self,
+        session: WorkspaceSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.empty_home = false;
+        for path in session.roots {
+            if !self.roots.contains(&path) {
+                self.enqueue_incoming(IncomingFile::Path(path));
+            }
+        }
+        for tab in session.tabs {
+            if !self
+                .readers()
+                .any(|reader| reader.document.path == tab.path())
+            {
+                self.enqueue_incoming(IncomingFile::SavedTab(tab));
+            }
+        }
+        self.load_incoming_file(window, cx);
     }
 
     pub(crate) fn offer_external_association(
@@ -211,7 +259,7 @@ impl Workspace {
         if self.incoming_file_task.is_some() || self.loading {
             return;
         }
-        let Some(path) = self.incoming_files.front().cloned() else {
+        let Some(incoming) = self.incoming_files.front().cloned() else {
             return;
         };
         self.tab_scroll.scroll_to_item(0);
@@ -222,6 +270,14 @@ impl Workspace {
             Priority::Interactive,
             cancel,
             move |cancel| {
+                let path = match incoming {
+                    IncomingFile::SavedTab(tab) => {
+                        let result = superfile_services::documents::read_session_tab(&tab, cancel)
+                            .map(Box::new);
+                        return Ok(Opened::Restored(tab, result));
+                    }
+                    IncomingFile::Path(path) => path,
+                };
                 let started = std::time::Instant::now();
                 superfile_services::telemetry::file_event("file_open_requested", &path, []);
                 if path.is_dir() && !superfile_services::preview::is_iwork(&path) {
@@ -244,13 +300,16 @@ impl Workspace {
             let _cancel_on_drop = cancel_on_drop;
             let result = work.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                let path = view.incoming_files.pop_front();
+                let incoming = view.incoming_files.pop_front();
+                let path = incoming.as_ref().map(IncomingFile::path);
                 view.incoming_file_task = None;
                 if let Some(index) = view.tabs.iter().position(|tab| {
                     tab.as_reader()
-                        .is_some_and(|r| Some(&r.document.path) == path.as_ref())
+                        .is_some_and(|r| Some(r.document.path.as_path()) == path)
                 }) {
-                    view.activate_tab(index, window, cx);
+                    if matches!(incoming, Some(IncomingFile::Path(_))) {
+                        view.activate_tab(index, window, cx);
+                    }
                 } else {
                     match result {
                         Ok(Opened::Folder(folder)) => view.receive_folder(folder, window, cx),
@@ -262,10 +321,24 @@ impl Workspace {
                             window,
                             cx,
                         ),
+                        Ok(Opened::Restored(tab, result)) => {
+                            view.add_restored_tab(&tab, result.map(|content| *content), window, cx);
+                            if view
+                                .active_tab()
+                                .is_none_or(|tab| matches!(tab, super::Tab::Start))
+                            {
+                                view.activate_tab(view.tabs.len() - 1, window, cx);
+                            }
+                            view.observe_autosave(window, cx);
+                            if view.root.is_none() {
+                                view.watch_file_parent(window, cx);
+                            }
+                            view.remember_session(cx);
+                        }
                         Err(error) => view.error = Some(format!("{error:#}").into()),
                     }
                 }
-                if let Some(path) = path {
+                if let Some(IncomingFile::Path(path)) = incoming {
                     view.offer_external_association(&path, window, cx);
                 }
                 view.load_incoming_file(window, cx);
@@ -276,11 +349,15 @@ impl Workspace {
     }
 
     pub(super) fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending_open_path() == Some(&path) {
+        if self.pending_open_path() == Some(path.as_path()) {
             return;
         }
         if superfile_services::remote::is_remote_id(&self.recent_id) {
             self.open_remote_file(path, window, cx);
+            return;
+        }
+        if self.restoring_roots.is_some() {
+            self.open_system_file(path, window, cx);
             return;
         }
         superfile_services::diagnostics::event(
@@ -356,6 +433,7 @@ impl Workspace {
                         window,
                         cx,
                     ),
+                    Ok(Opened::Restored(..)) => unreachable!("ordinary file open"),
                     Err(error) => view.error = Some(format!("{error:#}").into()),
                 }
                 cx.notify();
@@ -363,19 +441,6 @@ impl Workspace {
         }));
         cx.notify();
     }
-    pub(super) fn install_folder(
-        &mut self,
-        snapshot: FolderSnapshot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.subscriptions.clear();
-        self.explorer = None;
-        self.roots.clear();
-        self.root = None;
-        self.add_folder(snapshot, window, cx);
-    }
-
     pub(super) fn add_folder(
         &mut self,
         snapshot: FolderSnapshot,

@@ -1,6 +1,6 @@
 use gpui_kit::*;
-use std::collections::BTreeMap;
-use superfile_core::session::WorkspaceSession;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use superfile_core::session::{SessionTab, WorkspaceSession};
 use superfile_services::preferences::RecentWorkspace;
 
 pub(crate) struct SavedWorkspaces {
@@ -75,6 +75,11 @@ pub(crate) fn remember_window(group: String, sessions: Vec<WorkspaceSession>, cx
     }
     saved.windows.retain(|key, _| key == &group);
     saved.windows.insert(group, sessions);
+    persist_windows(cx);
+}
+
+fn persist_windows(cx: &mut App) {
+    let saved = cx.global_mut::<SavedWorkspaces>();
     let windows = saved.windows.clone();
     let previous = saved.window_write.take();
     let task = cx.spawn(async move |cx| {
@@ -122,7 +127,7 @@ fn restore_groups(windows: BTreeMap<String, Vec<WorkspaceSession>>, cx: &mut App
             merged.push(session);
         }
     }
-    // The later active group stays selected. Both groups share one OS window.
+    // Retain the previously selected workspace and tab during consolidation.
     let active = merged
         .iter()
         .rposition(|session| session.window_active)
@@ -131,6 +136,7 @@ fn restore_groups(windows: BTreeMap<String, Vec<WorkspaceSession>>, cx: &mut App
         .window_group
         .clone()
         .unwrap_or_else(|| "window".into());
+    let (mut merged, active) = merge_local_sessions(merged, active);
     for (index, session) in merged.iter_mut().enumerate() {
         session.window_group = Some(canonical.clone());
         session.window_active = index == active;
@@ -161,10 +167,89 @@ fn restore_groups(windows: BTreeMap<String, Vec<WorkspaceSession>>, cx: &mut App
         }
     }
     let saved = cx.global_mut::<SavedWorkspaces>();
-    saved.windows.clear();
-    saved.windows.insert(canonical, merged);
+    let windows = BTreeMap::from([(canonical, merged)]);
+    let compacted = saved.windows != windows;
+    saved.windows = windows;
     saved.restoring = was_restoring;
+    if compacted && !already_open {
+        persist_windows(cx);
+    }
     true
+}
+
+fn merge_local_sessions(
+    mut sessions: Vec<WorkspaceSession>,
+    active: usize,
+) -> (Vec<WorkspaceSession>, usize) {
+    let local = sessions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, session)| (!is_remote_session(session)).then_some(index))
+        .collect::<Vec<_>>();
+    let [first, ..] = local.as_slice() else {
+        return (sessions, active);
+    };
+    if local.len() == 1 {
+        return (sessions, active);
+    }
+    let selected = if local.contains(&active) {
+        active
+    } else {
+        *first
+    };
+    let mut combined = sessions[selected].clone();
+    combined.roots.clear();
+    combined.tabs.clear();
+    combined.active = None;
+    let mut roots = HashSet::new();
+    let mut tabs = HashMap::new();
+    for index in local.iter().copied() {
+        let session = std::mem::take(&mut sessions[index]);
+        for root in session.roots {
+            if roots.insert(root.clone()) {
+                combined.roots.push(root);
+            }
+        }
+        for (position, tab) in session.tabs.into_iter().enumerate() {
+            let key = (
+                tab.path().to_path_buf(),
+                matches!(tab, SessionTab::Playlist { .. }),
+            );
+            let slot = *tabs.entry(key).or_insert_with(|| {
+                combined.tabs.push(tab.clone());
+                combined.tabs.len() - 1
+            });
+            if index == selected {
+                combined.tabs[slot] = tab;
+                if session.active == Some(position) {
+                    combined.active = Some(slot);
+                }
+            }
+        }
+    }
+    sessions[*first] = combined;
+    let active = if local.contains(&active) {
+        *first
+    } else {
+        active
+    };
+    let active = active
+        - local
+            .iter()
+            .skip(1)
+            .filter(|index| **index < active)
+            .count();
+    for index in local.into_iter().skip(1).rev() {
+        sessions.remove(index);
+    }
+    (sessions, active)
+}
+
+pub(crate) fn is_remote_session(session: &WorkspaceSession) -> bool {
+    session
+        .workspace_id
+        .as_deref()
+        .is_some_and(superfile_services::remote::is_remote_id)
 }
 
 pub(super) fn checkpoint_windows(cx: &mut App) {
@@ -189,7 +274,7 @@ mod tests {
     use super::{SavedWorkspaces, restore_windows};
     use gpui_kit::TestAppContext;
     use std::collections::BTreeMap;
-    use superfile_core::session::WorkspaceSession;
+    use superfile_core::session::{SessionTab, WorkspaceSession};
     use superfile_services::preferences::RecentWorkspace;
 
     #[gpui_kit::test]
@@ -210,7 +295,7 @@ mod tests {
                 roots: vec![root.clone()],
                 workspace_id: Some(if index == 0 { "dev" } else { "other" }.into()),
                 window_active: index == 0,
-                show_home: index == 1,
+                show_home: index == 0,
                 ..Default::default()
             })
             .collect::<Vec<_>>();
@@ -241,7 +326,7 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|cx| {
-            let (view, handle) = super::super::OpenWorkspaces::windows(cx)
+            let (view, _) = super::super::OpenWorkspaces::windows(cx)
                 .into_iter()
                 .next()
                 .unwrap();
@@ -262,15 +347,15 @@ mod tests {
                     .iter()
                     .map(|s| s.workspace.id.as_str())
                     .collect::<Vec<_>>(),
-                ["dev", "other"]
+                ["dev"]
             );
             assert_eq!(
                 window.slots[0].view.read(cx).workspace_descriptor().folders,
-                vec![roots[0].canonicalize().unwrap()]
+                roots.map(|root| root.canonicalize().unwrap())
             );
             let active = window.slots[0].view.read(cx).update_session(cx);
             assert!(active.window_active);
-            assert!(!active.show_home);
+            assert!(active.show_home);
             assert_eq!(
                 cx.global::<super::super::RecentWorkspaces>()
                     .0
@@ -279,41 +364,39 @@ mod tests {
                     .collect::<Vec<_>>(),
                 ["other", "dev"]
             );
-            handle
-                .update(cx, |_, window, cx| {
-                    host.update(cx, |host, cx| host.restore_selection(1, window, cx));
-                })
-                .unwrap();
-            let home = host.read(cx).slots[1].view.read(cx).update_session(cx);
-            assert!(home.window_active);
-            assert!(home.show_home);
         });
     }
 
     #[gpui_kit::test]
-    fn startup_merges_saved_window_groups_into_one_window(cx: &mut TestAppContext) {
+    fn startup_merges_saved_tabs_into_one_local_workspace(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::app::remote::init(Default::default(), cx));
         let temp = tempfile::tempdir().unwrap();
-        let older = temp.path().join("older");
-        let newer = temp.path().join("newer");
-        std::fs::create_dir(&older).unwrap();
-        std::fs::create_dir(&newer).unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let paths = ["older.txt", "shared.txt", "newer.txt"].map(|name| dir.join(name));
+        for path in &paths {
+            std::fs::write(path, "saved file").unwrap();
+        }
+        let tab = |index: usize| SessionTab::File {
+            path: paths[index].clone(),
+            preview: false,
+        };
         let older_session = WorkspaceSession {
-            roots: vec![older],
+            tabs: vec![tab(0), tab(1)],
             workspace_id: Some("older".into()),
             window_group: Some("window-1".into()),
             window_active: true,
             ..Default::default()
         };
         let newer_session = WorkspaceSession {
-            roots: vec![newer],
+            tabs: vec![tab(1), tab(2)],
+            active: Some(0),
             workspace_id: Some("newer".into()),
             window_group: Some("window-2".into()),
             window_active: true,
             ..Default::default()
         };
-        cx.update(|cx| {
+        let view = cx.update(|cx| {
             cx.set_global(super::super::OpenWorkspaces::default());
             cx.set_global(SavedWorkspaces {
                 sessions: BTreeMap::new(),
@@ -335,13 +418,16 @@ mod tests {
                     .collect::<Vec<_>>(),
                 vec!["window-2".to_string()]
             );
+            let saved = &cx.global::<SavedWorkspaces>().windows["window-2"];
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].tabs, [tab(0), tab(1), tab(2)]);
+            assert_eq!(saved[0].active, Some(1));
             let (view, _) = super::super::OpenWorkspaces::windows(cx)
                 .into_iter()
                 .next()
                 .unwrap();
+            let view = view.upgrade().unwrap();
             let host = view
-                .upgrade()
-                .unwrap()
                 .read(cx)
                 .workspace_window
                 .as_ref()
@@ -350,16 +436,22 @@ mod tests {
                 .unwrap();
             let window = host.read(cx);
             assert_eq!(window.group, "window-2");
-            assert_eq!(window.active, 1);
+            assert_eq!(window.active, 0);
             assert_eq!(
                 window
                     .slots
                     .iter()
                     .map(|slot| slot.workspace.id.as_str())
                     .collect::<Vec<_>>(),
-                ["older", "newer"]
+                ["newer"]
             );
             cx.remove_global::<SavedWorkspaces>();
+            view
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(view.read(cx).open_document_paths(), paths);
+            assert_eq!(view.read(cx).update_session(cx).active, Some(1));
         });
     }
 }

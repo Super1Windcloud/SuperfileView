@@ -124,9 +124,6 @@ impl DocumentReader {
     pub fn can_find(&self) -> bool {
         self.word.is_some() || (self.state.is_some() && (self.pdf.is_none() || self.reading_text))
     }
-    pub(super) fn can_move_to_window(&self, _cx: &App) -> bool {
-        self.task.is_none()
-    }
     pub(super) fn hide(&mut self) {
         self.task = None;
     }
@@ -455,9 +452,6 @@ impl super::contract::ReaderView for super::surface::SurfaceEntity<DocumentReade
     }
     fn render(&mut self, _cx: &mut App) -> AnyElement {
         self.0.clone().into_any_element()
-    }
-    fn can_move_to_window(&self, cx: &App) -> bool {
-        self.read(cx).can_move_to_window(cx)
     }
     fn set_active(&self, active: bool, cx: &mut App) {
         self.update(cx, |view, cx| view.set_active(active, cx));

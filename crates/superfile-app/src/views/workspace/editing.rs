@@ -7,7 +7,6 @@ pub(super) enum DiscardAction {
     CloseTabs(Vec<super::header::Target>),
     CloseWindow,
     CloseWorkspace,
-    Folder(FolderSnapshot),
     Quit,
 }
 pub(super) struct CloseRequest {
@@ -675,7 +674,6 @@ impl Workspace {
                     window.remove_window();
                 }
             }
-            DiscardAction::Folder(folder) => self.replace_folder(folder, window, cx),
             DiscardAction::Quit => cx.defer(crate::app::continue_quit),
         }
     }
@@ -714,27 +712,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_unsaved() || self.is_saving() {
-            self.confirm_discard(DiscardAction::Folder(folder), window, cx);
-        } else {
-            self.replace_folder(folder, window, cx);
-        }
-    }
-    fn replace_folder(
-        &mut self,
-        folder: FolderSnapshot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.discard_recovery(cx);
-        self.tabs.clear();
-        self.autosave.clear();
-        self.save_queue.clear();
-        self.active = None;
         self.empty_home = false;
-        self.history.clear();
-        self.history_cursor = None;
-        self.install_folder(folder, window, cx);
+        if !self.roots.contains(&folder.root) {
+            self.add_folder(folder, window, cx);
+        }
     }
 }
 
