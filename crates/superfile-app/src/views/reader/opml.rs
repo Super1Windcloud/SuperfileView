@@ -258,6 +258,7 @@ mod tests {
             ReaderHost {
                 translate: str::to_owned,
                 action: |_, _, _| {},
+                base_font_size: |_| gpui_kit::px(16.),
                 font_size: |size, _| size,
                 resources: superfile_core::resources::ResourcePool::new(0),
             },

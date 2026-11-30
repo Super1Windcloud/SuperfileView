@@ -411,7 +411,7 @@ pub fn welcome(
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(24.))
+                                .text_size(rems(1.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(superfile_services::locale::tr("Welcome to Superfile")),
                         )

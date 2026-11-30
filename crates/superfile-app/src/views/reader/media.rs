@@ -798,7 +798,7 @@ impl UnavailableReader {
                     .text_color(cx.theme().foreground)
                     .child(
                         div()
-                            .text_size(px(18.))
+                            .text_size(rems(1.125))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr(title)),
                     )
@@ -816,7 +816,7 @@ impl UnavailableReader {
                                         div()
                                             .id("unavailable-filename")
                                             .truncate()
-                                            .text_size(px(14.))
+                                            .text_size(rems(0.875))
                                             .child(filename)
                                             .tooltip(move |window, cx| {
                                                 Tooltip::new(filename_hint.clone())
@@ -827,7 +827,7 @@ impl UnavailableReader {
                                         div()
                                             .id("unavailable-path")
                                             .truncate()
-                                            .text_size(px(12.))
+                                            .text_size(rems(0.75))
                                             .text_color(cx.theme().muted_foreground)
                                             .child(
                                                 self.path
@@ -845,7 +845,7 @@ impl UnavailableReader {
                     .when_some(explanation, |view, explanation| {
                         view.child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .whitespace_normal()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(tr(explanation)),
@@ -855,7 +855,7 @@ impl UnavailableReader {
                         view.child(
                             div()
                                 .min_w_0()
-                                .text_size(px(13.))
+                                .text_size(rems(0.8125))
                                 .whitespace_normal()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(detail),

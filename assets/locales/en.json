@@ -462,6 +462,8 @@
   "Application": "Application",
   "Code Theme": "Code Theme",
   "Editor font": "Editor font",
+  "Interface font size": "Interface font size",
+  "{size} px": "{size} px",
   "Default editor font": "Default editor font",
   "{font} (not installed)": "{font} (not installed)",
   "Search fonts…": "Search fonts…",

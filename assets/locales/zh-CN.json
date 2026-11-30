@@ -462,6 +462,8 @@
   "Application": "应用",
   "Code Theme": "代码主题",
   "Editor font": "编辑器字体",
+  "Interface font size": "界面字号",
+  "{size} px": "{size} px",
   "Default editor font": "默认编辑器字体",
   "{font} (not installed)": "{font}（未安装）",
   "Search fonts…": "搜索字体…",

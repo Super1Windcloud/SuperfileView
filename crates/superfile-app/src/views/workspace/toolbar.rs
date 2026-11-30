@@ -376,6 +376,39 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn interface_font_size_changes_window_text_without_changing_reader_zoom(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, view) = open(cx);
+        cx.update(|cx| {
+            crate::app::ui_font_size::init_test(cx);
+            crate::app::text_zoom::init_test(3, cx);
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let editor = view.read(cx).active_reader().unwrap().editor().unwrap();
+            let line_height = editor.read(cx).line_height().unwrap();
+            assert_eq!(window.rem_size(), px(16.));
+            view.update(cx, |workspace, cx| workspace.show_settings(window, cx));
+            window.render_frame(cx);
+            window.click("settings-ui-font-size", cx);
+            window.within("popup-menu").click(8usize, cx);
+            window.render_frame(cx);
+            assert_eq!(window.rem_size(), px(20.));
+
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+            crate::app::theme::apply(cx);
+            view.update(cx, |workspace, cx| workspace.activate_tab(0, window, cx));
+            window.render_frame(cx);
+            assert_eq!(window.rem_size(), px(20.));
+            assert_eq!(crate::app::ui_font_size::reader_base(cx), px(16.));
+            assert_eq!(crate::app::text_zoom::font_size(px(14.), cx), px(17.));
+            assert_eq!(editor.read(cx).line_height(), Some(line_height));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn editor_font_picker_and_import_are_reachable_from_settings(cx: &mut TestAppContext) {
         let (handle, view) = open(cx);
         cx.update_window(handle, |_, window, cx| {
@@ -407,7 +440,11 @@ mod tests {
         let (handle, view) = open(cx);
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| view.show_settings(window, cx));
-            window.render_frame(cx);
+            window.scroll(
+                "settings-theme",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-120.))),
+                cx,
+            );
             let picker = "settings-file-icon-theme";
             let label = format!("{}: {}", tr("File Icon Theme"), tr("Atom Material Icons"));
             assert_eq!(window.find(picker).label(), Some(label.as_str()));

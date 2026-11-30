@@ -232,6 +232,34 @@ fn save_reader_font_offset_in(db: &rusqlite::Connection, offset: i16) -> Result<
     )
 }
 
+pub const DEFAULT_UI_FONT_SIZE: i16 = 16;
+pub const UI_FONT_SIZES: std::ops::RangeInclusive<i16> = 12..=20;
+const UI_FONT_SIZE_KEY: &str = "ui-font-size";
+
+pub fn clamp_ui_font_size(size: i16) -> i16 {
+    size.clamp(*UI_FONT_SIZES.start(), *UI_FONT_SIZES.end())
+}
+
+pub fn ui_font_size() -> i16 {
+    storage::open()
+        .and_then(|db| ui_font_size_in(&db))
+        .unwrap_or(DEFAULT_UI_FONT_SIZE)
+}
+
+fn ui_font_size_in(db: &rusqlite::Connection) -> Result<i16> {
+    Ok(setting(db, UI_FONT_SIZE_KEY)?
+        .and_then(|value| value.trim().parse().ok())
+        .map_or(DEFAULT_UI_FONT_SIZE, clamp_ui_font_size))
+}
+
+pub fn save_ui_font_size(size: i16) -> Result<()> {
+    save_ui_font_size_in(&storage::open()?, size)
+}
+
+fn save_ui_font_size_in(db: &rusqlite::Connection, size: i16) -> Result<()> {
+    set_setting(db, UI_FONT_SIZE_KEY, &clamp_ui_font_size(size).to_string())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Appearance {
     #[default]
@@ -601,6 +629,21 @@ mod shortcut_tests {
 #[cfg(test)]
 mod reader_font_tests {
     use super::*;
+
+    #[test]
+    fn interface_size_is_persisted_separately_from_reader_zoom() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = storage::open_at(directory.path()).unwrap();
+        assert_eq!(ui_font_size_in(&db).unwrap(), DEFAULT_UI_FONT_SIZE);
+        save_reader_font_offset_in(&db, 4).unwrap();
+        save_ui_font_size_in(&db, 22).unwrap();
+        drop(db);
+        let db = storage::open_at(directory.path()).unwrap();
+        assert_eq!(ui_font_size_in(&db).unwrap(), *UI_FONT_SIZES.end());
+        assert_eq!(reader_font_offset_in(&db).unwrap(), 4);
+        set_setting(&db, UI_FONT_SIZE_KEY, "invalid").unwrap();
+        assert_eq!(ui_font_size_in(&db).unwrap(), DEFAULT_UI_FONT_SIZE);
+    }
 
     #[test]
     fn editor_font_and_reset_survive_reopening() {

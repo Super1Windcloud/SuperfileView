@@ -22,8 +22,8 @@ impl FullSourceReader {
 }
 
 impl Render for FullSourceReader {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let base_size = window.rem_size() * 0.875;
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let base_size = crate::app::ui_font_size::reader_base(cx) * 0.875;
         let font_size = crate::app::text_zoom::font_size(base_size, cx);
         let row_height = px(22.) * (f32::from(font_size) / f32::from(base_size));
         let scroll = self.scroll.0.borrow().base_handle.clone();

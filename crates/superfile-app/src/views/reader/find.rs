@@ -532,7 +532,7 @@ impl Render for FindBar {
             .bg(cx.theme().popover)
             .text_color(cx.theme().foreground)
             .font_family(cx.theme().font_family.clone())
-            .text_size(px(13.))
+            .text_size(rems(0.8125))
             .border_1()
             .border_color(if focused {
                 crate::views::accent(cx).opacity(0.5)

@@ -178,7 +178,7 @@ impl Render for TableView {
             .columns
             .saturating_sub(self.column_start)
             .min(self.columns_limit);
-        let base_size = cx.theme().font_size;
+        let base_size = (self.host.base_font_size)(cx);
         let font_size = (self.host.font_size)(base_size, cx);
         let scale = f32::from(font_size) / f32::from(base_size);
         self.set_text_scale(scale);
@@ -344,6 +344,7 @@ mod tests {
         let host = ReaderHost {
             translate: str::to_owned,
             action: |_, _, _| {},
+            base_font_size: |_| gpui_kit::px(16.),
             font_size: |size, _| size,
             resources: pool.clone(),
         };
@@ -405,6 +406,7 @@ mod tests {
                     let host = ReaderHost {
                         translate: str::to_owned,
                         action: |_, _, _| {},
+                        base_font_size: |_| gpui_kit::px(16.),
                         font_size: |size, _| size,
                         resources: pool.clone(),
                     };

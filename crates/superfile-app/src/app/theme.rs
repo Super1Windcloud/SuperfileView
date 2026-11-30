@@ -131,8 +131,12 @@ pub(crate) fn apply(cx: &mut App) {
     let scheme = scheme(cx);
     let colors = scheme.palette(mode(cx));
     let override_accent = scheme.id.is_none() || has_custom_accent(cx);
+    let font_size = super::ui_font_size::configured(cx);
     Theme::update(cx, |theme| {
         palette::apply(theme, colors);
+        if let Some(font_size) = font_size {
+            theme.font_size = font_size;
+        }
         if !override_accent {
             return;
         }

@@ -33,6 +33,7 @@ pub(crate) mod system_open;
 pub(crate) mod telemetry;
 pub(crate) mod text_zoom;
 pub(crate) mod theme;
+pub(crate) mod ui_font_size;
 pub(crate) mod updates;
 pub(crate) mod workspace_sessions;
 
@@ -438,6 +439,7 @@ pub fn run() -> Result<()> {
             Default::default()
         });
     let reader_font_offset = superfile_services::preferences::reader_font_offset();
+    let ui_font_size = superfile_services::preferences::ui_font_size();
     let appearance = superfile_services::preferences::appearance();
     let file_icon_theme = superfile_services::preferences::file_icon_theme();
     let imported_icon_themes =
@@ -509,6 +511,7 @@ pub fn run() -> Result<()> {
         file_icon_theme::init(file_icon_theme, imported_icon_themes, cx);
         editor_font::init(editor_font, imported_fonts, cx);
         apply_appearance(appearance, cx);
+        ui_font_size::init(ui_font_size, cx);
         cx.set_global(AppearanceSaveTask::default());
         cx.set_global(WorkspaceSaveTask::default());
         cx.set_global(ExplorerSaveTask::default());
@@ -542,6 +545,7 @@ pub fn run() -> Result<()> {
             let accent_write = theme::take_write(cx);
             let code_theme_write = code_theme::take_write(cx);
             let text_zoom_write = text_zoom::take_write(cx);
+            let ui_font_write = ui_font_size::take_write(cx);
             let shortcut_write = shortcuts::take_write(cx);
             let file_icon_theme_write = file_icon_theme::take_write(cx);
             let editor_font_write = editor_font::take_write(cx);
@@ -564,6 +568,9 @@ pub fn run() -> Result<()> {
                     write.await;
                 }
                 if let Some(write) = text_zoom_write {
+                    write.await;
+                }
+                if let Some(write) = ui_font_write {
                     write.await;
                 }
                 if let Some(write) = shortcut_write {

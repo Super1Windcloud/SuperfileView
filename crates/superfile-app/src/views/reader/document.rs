@@ -298,7 +298,7 @@ impl DocumentReader {
             };
             let base = url::Url::from_file_path(&self.path).ok();
             let open = self.html_open.clone();
-            let base_size = cx.theme().font_size;
+            let base_size = crate::app::ui_font_size::reader_base(cx);
             let font_size = crate::app::text_zoom::font_size(base_size, cx);
             let style = super::scaled_rich_text_style(
                 TextViewStyle::from_theme(&gpui_kit::base::Theme::global(cx))

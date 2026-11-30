@@ -463,6 +463,7 @@ impl Reader {
 pub(super) fn host() -> crate::views::reader::contract::ReaderHost {
     crate::views::reader::contract::ReaderHost {
         translate: superfile_services::locale::tr,
+        base_font_size: crate::app::ui_font_size::reader_base,
         font_size: crate::app::text_zoom::font_size,
         action: |module, action, metrics| {
             use crate::views::reader::contract::ReaderMetric;

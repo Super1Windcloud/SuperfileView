@@ -156,8 +156,8 @@ impl JsonView {
     }
 }
 impl Render for JsonView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let base_size = window.rem_size() * 0.875;
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let base_size = (self.host.base_font_size)(cx) * 0.875;
         let font_size = (self.host.font_size)(base_size, cx);
         let scale = f32::from(font_size) / f32::from(base_size);
         self.set_text_scale(scale);
@@ -270,6 +270,7 @@ mod tests {
             resources: pool.clone(),
             translate: str::to_owned,
             action: |_, _, _| {},
+            base_font_size: |_| gpui_kit::px(16.),
             font_size: |size, _| size,
         };
         let mut view = JsonView::new(

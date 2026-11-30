@@ -973,7 +973,7 @@ impl Explorer {
                             .hover(cx.theme().foreground.opacity(0.04))
                             .active(cx.theme().foreground.opacity(0.07)),
                     )
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .focus_ring(false)
                     .accessibility_label(format!(
                         "{}  {name}",
@@ -1263,7 +1263,7 @@ impl Explorer {
                 )
                 .w_full()
                 .h(px(row_height(cx)))
-                .text_size(px(12.))
+                .text_size(rems(0.75))
                 .justify_start()
                 .text_color(cx.theme().muted_foreground)
                 .accessibility_label(format!(

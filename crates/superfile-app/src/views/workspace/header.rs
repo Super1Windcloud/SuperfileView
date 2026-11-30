@@ -300,7 +300,7 @@ impl Workspace {
                     .small()
                     .h(px(28.))
                     .px_3()
-                    .text_size(px(12.))
+                    .text_size(rems(0.75))
                     .rounded(px(6.))
                     .bg(cx.theme().foreground.opacity(0.035))
                     .border_color(gpui_kit::transparent_black())

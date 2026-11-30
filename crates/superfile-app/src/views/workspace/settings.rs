@@ -18,6 +18,7 @@ use superfile_services::preferences::{Appearance, FileIconTheme};
 enum PreferenceChoice {
     Theme(Appearance),
     FileIcons(FileIconTheme),
+    UiFontSize(i16),
     Language(&'static str),
 }
 
@@ -55,6 +56,9 @@ fn preference_picker(
                         PreferenceChoice::Theme(mode) => crate::app::set_appearance(*mode, cx),
                         PreferenceChoice::FileIcons(theme) => {
                             crate::app::file_icon_theme::select(theme.clone(), cx)
+                        }
+                        PreferenceChoice::UiFontSize(size) => {
+                            crate::app::ui_font_size::set_size(*size, cx)
                         }
                         PreferenceChoice::Language(language) => {
                             crate::app::change_language(language, cx)
@@ -101,6 +105,16 @@ impl Workspace {
             )
             .into_any_element();
         let appearance = cx.global::<crate::app::AppearancePreference>().0;
+        let font_size_label = |size: i16| tr("{size} px").replace("{size}", &size.to_string());
+        let ui_font_size = preference_picker(
+            "settings-ui-font-size",
+            "Interface font size",
+            font_size_label(crate::app::ui_font_size::current(cx)),
+            superfile_services::preferences::UI_FONT_SIZES
+                .map(|size| (PreferenceChoice::UiFontSize(size), font_size_label(size)))
+                .collect(),
+            cx,
+        );
         let theme = preference_picker(
             "settings-theme",
             "Theme",
@@ -299,6 +313,8 @@ impl Workspace {
                         .child(
                             group()
                                 .child(row("Theme", "", theme))
+                                .child(divider())
+                                .child(row("Interface font size", "", ui_font_size))
                                 .child(divider())
                                 .child(row("Color scheme", "", color_scheme))
                                 .child(divider())
