@@ -74,6 +74,19 @@ impl Projection {
             view.update(cx, |table, _| table.set_base_dir(base_dir));
         }
     }
+    pub fn bind_editor(
+        &self,
+        editor: WeakEntity<gpui_kit::component::input::EditorState>,
+        cx: &mut App,
+    ) {
+        match &self.view {
+            View::Table { view, format } if format.is_delimited() => {
+                view.update(cx, |table, cx| table.bind_editor(editor, cx))
+            }
+            View::Json(view) => view.update(cx, |tree, cx| tree.bind_editor(editor, cx)),
+            _ => {}
+        }
+    }
     pub fn is_json(&self) -> bool {
         matches!(self.view, View::Json(_))
     }

@@ -137,6 +137,8 @@ fn editing(value: Editing) -> String {
         Editing::Source => tr("Edit source"),
         Editing::ReadOnly => tr("Read only"),
         Editing::TextOnly => tr("Text files only"),
+        Editing::DatabaseCells => tr("Edit supported table cells"),
+        Editing::OfficeFields => tr("Edit unprotected document fields"),
     }
 }
 

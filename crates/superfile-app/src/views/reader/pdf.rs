@@ -1,3 +1,4 @@
+mod tools;
 use crate::app::reader_jobs::{self, JobClass, Priority};
 use gpui_kit::{
     component::{button::Button, h_flex, scroll::Scrollbar, v_flex},
@@ -22,6 +23,9 @@ pub(super) struct PdfReader {
     document: Option<Arc<PdfDocument>>,
     opening: Option<Task<()>>,
     error: Option<String>,
+    tools: tools::Controls,
+    pending_page: Option<usize>,
+    focus: FocusHandle,
     list: ListState,
     pages: BTreeMap<usize, (u32, Page)>,
     viewport: Size<Pixels>,
@@ -43,6 +47,9 @@ impl PdfReader {
             document: None,
             opening: None,
             error: None,
+            tools: Default::default(),
+            pending_page: None,
+            focus: cx.focus_handle(),
             list,
             pages: BTreeMap::new(),
             viewport: size(px(0.), px(0.)),
@@ -75,6 +82,9 @@ impl PdfReader {
                     Ok(document) => {
                         view.list.reset(document.page_count());
                         view.document = Some(Arc::new(document));
+                        if let Some(page) = view.pending_page.take() {
+                            view.jump(page.min(view.page_count() - 1), cx);
+                        }
                     }
                     Err(error) => view.error = Some(format!("{error:#}")),
                 }
@@ -146,7 +156,7 @@ impl PdfReader {
                 .get(&index)
                 .is_none_or(|(target, _)| *target != edge)
         {
-            self.request(index, edge, doc, cx);
+            self.request(index, edge, doc.clone(), cx);
         }
         let mut paper = div()
             .id(("pdf-page", index))
@@ -158,9 +168,10 @@ impl PdfReader {
             Some(Page::Ready(image)) => {
                 let source = super::media::RasterImage::source(image);
                 let detail = source.clone();
+                let show_image = !self.tools.visible;
                 paper = paper
                     .on_click(move |event, window, cx| {
-                        if event.click_count() == 2 {
+                        if show_image && event.click_count() == 2 {
                             super::image_detail::show(detail.clone(), window, cx);
                         }
                     })
@@ -192,6 +203,9 @@ impl PdfReader {
             }
             _ => paper = paper.child(div().absolute().inset_0().child(super::preview_loading(cx))),
         }
+        if let Some(layer) = self.text_layer(index, width, &doc, cx) {
+            paper = paper.child(layer);
+        }
         h_flex()
             .w_full()
             .py(PAGE_MARGIN_Y)
@@ -199,6 +213,31 @@ impl PdfReader {
             .when(self.fit_page, |row| row.min_h(self.viewport.height))
             .child(paper)
             .into_any_element()
+    }
+
+    pub(super) fn position(&self) -> superfile_core::session::ReadingPosition {
+        superfile_core::session::ReadingPosition::Pdf {
+            page: self.pending_page.unwrap_or_else(|| self.current()),
+            fit_page: self.fit_page,
+            follow_theme: self.follow_theme,
+        }
+    }
+
+    pub(super) fn restore_position(
+        &mut self,
+        page: usize,
+        fit_page: bool,
+        follow_theme: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.fit_page = fit_page;
+        self.follow_theme = follow_theme;
+        if self.page_count() == 0 {
+            self.pending_page = Some(page);
+        } else {
+            self.list.remeasure();
+            self.jump(page.min(self.page_count() - 1), cx);
+        }
     }
 
     fn current(&self) -> usize {
@@ -222,6 +261,7 @@ impl PdfReader {
         if !active {
             self.opening = None;
             self.pages.clear();
+            self.hide_tools(cx);
         } else if self.document.is_none() && self.opening.is_none() && self.error.is_none() {
             self.open(cx);
         }
@@ -230,14 +270,26 @@ impl PdfReader {
 }
 
 impl Render for PdfReader {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editor = super::reader_palette(cx);
         let palette = self.follow_theme.then_some(editor);
         if self.palette != palette {
             self.pages.clear();
             self.palette = palette;
         }
-        let mut body = v_flex().size_full().min_h_0();
+        let mut body = v_flex()
+            .size_full()
+            .min_h_0()
+            .track_focus(&self.focus)
+            .on_action(
+                cx.listener(|view, _: &gpui_kit::component::input::Copy, _, cx| {
+                    if view.copy_selection(cx) {
+                        cx.stop_propagation();
+                    } else {
+                        cx.propagate();
+                    }
+                }),
+            );
         let count = self.page_count();
         if count > 0 {
             let current = self.current();
@@ -294,6 +346,19 @@ impl Render for PdfReader {
                         cx.notify();
                     })),
             );
+            toolbar = toolbar.child(Button::new("pdf-tools").label(tr("PDF tools")).on_click(
+                cx.listener(|view, _, window, cx| {
+                    if view.tools.visible {
+                        view.hide_tools(cx);
+                    } else {
+                        view.show_find(window, cx);
+                    }
+                }),
+            ));
+            if self.tools.visible {
+                let controls = self.render_tools(current, window, cx);
+                body = body.child(controls);
+            }
             let reader = cx.entity().downgrade();
             body = body
                 .child(
@@ -328,7 +393,7 @@ impl Render for PdfReader {
                 )
                 .child(toolbar.flex_shrink_0());
         } else if let Some(error) = &self.error {
-            body = body.child(div().p_4().child(error.clone())).child(
+            body = body.child(div().p_4().child(tr(error))).child(
                 Button::new("pdf-open-retry")
                     .label(tr("Retry"))
                     .on_click(cx.listener(|view, _, _, cx| view.open(cx))),
@@ -348,6 +413,65 @@ mod tests {
         TouchPhase, Window, WindowBounds, WindowOptions, point, px, size, test::TestWindowExt,
     };
     use std::path::PathBuf;
+
+    #[gpui_kit::test]
+    fn pdf_text_search_highlights_and_copies_from_the_requested_page(cx: &mut TestAppContext) {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/continuous-pages.pdf");
+        cx.update(gpui_kit::init);
+        let (handle, pdf) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|cx| PdfReader::new(path, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("pdf-tools", cx);
+            window.render_frame(cx);
+            let query = pdf.read(cx).tools.query.as_ref().unwrap().clone();
+            window.click(("input", query.entity_id()), cx);
+            window.input("Page 3", cx);
+            assert_eq!(query.read(cx).value().as_ref(), "Page 3");
+            window.render_frame(cx);
+            window.click("pdf-match-next", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let tools = &pdf.read(cx).tools;
+            assert_eq!(
+                pdf.read(cx).current(),
+                2,
+                "query {:?} found {:?} error {:?}",
+                tools.query.as_ref().unwrap().read(cx).value(),
+                tools.matches.as_ref().map(|found| &found.locations),
+                tools.error
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("pdf-copy-text", cx);
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().unwrap().trim(),
+                "Page 3"
+            );
+            pdf.update(cx, |view, cx| view.restore_position(1, true, false, cx));
+            assert_eq!(
+                pdf.read(cx).position(),
+                superfile_core::session::ReadingPosition::Pdf {
+                    page: 1,
+                    fit_page: true,
+                    follow_theme: false
+                }
+            );
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn wheel_scrolls_between_different_page_sizes_and_back(cx: &mut TestAppContext) {

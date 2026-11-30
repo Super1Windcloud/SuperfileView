@@ -1,4 +1,5 @@
-//! SFTP v3 over the system OpenSSH client; the protocol only exposes reads.
+//! SFTP v3 over the system OpenSSH client.
+mod writeback;
 use super::Connection;
 use crate::{limits, work::Cancellation};
 use anyhow::{Context, Result, bail, ensure};
@@ -27,6 +28,7 @@ pub(super) struct Sftp {
     io_activity: Arc<Mutex<Option<Instant>>>,
     timed_out: Arc<AtomicBool>,
     process_watch: Option<Watch>,
+    extensions: writeback::Extensions,
 }
 
 #[derive(Debug)]
@@ -98,10 +100,7 @@ impl Sftp {
             .env("SSH_ASKPASS", executable)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("SUPERFILE_SSH_ASKPASS", "1")
-            .env("DISPLAY", "superfile:0")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("DISPLAY", "superfile:0");
         if let Some(port) = connection.port {
             command.arg("-p").arg(port.to_string());
         }
@@ -117,9 +116,15 @@ impl Sftp {
         #[cfg(unix)]
         command.process_group(0);
         command.arg("-s").arg(&connection.host).arg("sftp");
+        Self::start(command, cancel)
+    }
+    pub(super) fn start(mut command: Command, cancel: &Cancellation) -> Result<Self> {
         let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
-            .context("Cannot start the macOS SSH client")?;
+            .context("Cannot start the system SSH client")?;
         let input = child.stdin.take().context("SSH input unavailable")?;
         let output = child.stdout.take().context("SSH output unavailable")?;
         let mut stderr = child.stderr.take().context("SSH diagnostics unavailable")?;
@@ -148,6 +153,7 @@ impl Sftp {
             io_activity: Arc::new(Mutex::new(None)),
             timed_out: Arc::new(AtomicBool::new(false)),
             process_watch: None,
+            extensions: Default::default(),
         };
         let _watch = session.watch(cancel);
         session.send(&[1, 0, 0, 0, 3])?;
@@ -157,8 +163,23 @@ impl Sftp {
             packet.byte()? == 2 && packet.u32()? == 3,
             "The server does not support SFTP v3"
         );
+        session.extensions = writeback::Extensions::read(&mut packet)?;
         session.process_watch = Some(session.watch_process());
         Ok(session)
+    }
+    pub fn replace_text(
+        &mut self,
+        path: &Path,
+        stamp: &super::FileStamp,
+        expected: &[u8],
+        output: &[u8],
+        cancel: &Cancellation,
+    ) -> Result<super::FileStamp> {
+        let _watch = self.watch(cancel);
+        writeback::replace(self, self.extensions, path, stamp, expected, output, cancel)
+    }
+    pub fn supports_replace(&self) -> bool {
+        self.extensions.rename
     }
     pub fn healthy(&self) -> bool {
         self.healthy.load(Ordering::Relaxed)
@@ -497,9 +518,11 @@ impl<'a> Packet<'a> {
         } else {
             None
         };
-        if flags & 2 != 0 {
-            self.take(8)?;
-        }
+        let owner = if flags & 2 != 0 {
+            Some((self.u32()?, self.u32()?))
+        } else {
+            None
+        };
         let mode = if flags & 4 != 0 { self.u32()? } else { 0 };
         let modified = if flags & 8 != 0 {
             self.u32()?;
@@ -514,6 +537,7 @@ impl<'a> Packet<'a> {
             }
         }
         Ok(super::FileStamp {
+            owner,
             size,
             modified,
             mode,

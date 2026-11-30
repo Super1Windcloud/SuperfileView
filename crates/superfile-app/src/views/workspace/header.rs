@@ -40,6 +40,9 @@ impl Target {
 }
 impl Workspace {
     pub(super) fn record_history(&mut self, cx: &mut Context<Self>) {
+        if self.active_reader().is_some_and(|r| r.document.temporary) {
+            return;
+        }
         self.remember_session(cx);
         if !superfile_services::remote::is_remote_id(&self.recent_id)
             && let Some(reader) = self.active_reader()

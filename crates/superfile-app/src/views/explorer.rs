@@ -17,6 +17,8 @@ use superfile_services::workspace::list_directory_cancellable;
 
 pub enum ExplorerEvent {
     SelectionChanged,
+    PreviewFile(PathBuf),
+    MovePreview(PathBuf),
     OpenFile(PathBuf),
     NewFile(PathBuf),
     RemoveFolder(u64),
@@ -29,7 +31,10 @@ pub enum ExplorerEvent {
     ),
 }
 
-gpui_kit::actions!(explorer, [Up, Down, Expand, Collapse, OpenSelected]);
+gpui_kit::actions!(
+    explorer,
+    [Up, Down, Expand, Collapse, OpenSelected, PreviewSelected]
+);
 
 const DIRECTORY_SCAN_CONCURRENCY: usize = 32;
 const MAX_ANCESTOR_ROWS: usize = 4;
@@ -87,6 +92,7 @@ enum FileMenuAction {
     NewFile,
     Play(bool),
     Open,
+    Preview,
     Reveal,
     CopyRelative,
     CopyAbsolute,
@@ -133,6 +139,7 @@ impl Explorer {
             KeyBinding::new("down", Down, Some("Explorer")),
             KeyBinding::new("right", Expand, Some("Explorer")),
             KeyBinding::new("left", Collapse, Some("Explorer")),
+            KeyBinding::new("space", PreviewSelected, Some("Explorer")),
             KeyBinding::new("enter", OpenSelected, Some("Explorer")),
         ]);
     }
@@ -847,7 +854,12 @@ impl Explorer {
             self.selected = Some(index);
             self.preserve_next_reveal = Some(path.to_path_buf());
             window.focus(&self.focus, cx);
-            cx.emit(ExplorerEvent::OpenFile(path.to_path_buf()));
+            let event = if crate::app::file_policy::current(cx).preview_on_click {
+                ExplorerEvent::PreviewFile(path.to_owned())
+            } else {
+                ExplorerEvent::OpenFile(path.to_owned())
+            };
+            cx.emit(event);
             cx.notify();
         } else {
             self.activate(index, window, cx);
@@ -1314,6 +1326,9 @@ impl Explorer {
         } else if !is_dir && superfile_services::preview::supports(&path) {
             items.extend([(Some("Open Preview / Play"), Some(Open)), (None, None)]);
         }
+        if !is_dir {
+            items.push((Some("Temporary preview"), Some(Preview)));
+        }
         items.extend([
             (Some("Reveal in File Manager"), Some(Reveal)),
             (None, None),
@@ -1351,6 +1366,7 @@ impl Explorer {
                         Play(true) => "play_folder_shuffle",
                         Play(false) => "play_folder",
                         Open => "open",
+                        Preview => "preview",
                         Reveal => "reveal_in_finder",
                         CopyRelative => "copy_relative_path",
                         CopyAbsolute => "copy_absolute_path",
@@ -1369,6 +1385,7 @@ impl Explorer {
                         NewFile => cx.emit(ExplorerEvent::NewFile(path.clone())),
                         Play(shuffle) => cx.emit(ExplorerEvent::PlayFolder(path.clone(), shuffle)),
                         Open => cx.emit(ExplorerEvent::OpenFile(path.clone())),
+                        Preview => cx.emit(ExplorerEvent::PreviewFile(path.clone())),
                         Reveal => cx.reveal_path(&path),
                         CopyRelative => {
                             let relative = path.strip_prefix(&root).unwrap_or(&path);
@@ -1420,6 +1437,11 @@ impl Explorer {
             None => 0,
         };
         self.selected = Some(selected);
+        if !self.rows[selected].entry.is_dir {
+            cx.emit(ExplorerEvent::MovePreview(
+                self.rows[selected].entry.path.clone(),
+            ));
+        }
         self.scroll
             .scroll_to_item(selected, ScrollStrategy::Nearest);
         cx.notify();
@@ -1439,6 +1461,13 @@ impl Render for Explorer {
             .track_focus(&self.focus)
             .on_action(cx.listener(|view, _: &Up, _, cx| view.move_selection(false, cx)))
             .on_action(cx.listener(|view, _: &Down, _, cx| view.move_selection(true, cx)))
+            .on_action(cx.listener(|view, _: &PreviewSelected, _, cx| {
+                if let Some(row) = view.selected.and_then(|index| view.rows.get(index))
+                    && !row.entry.is_dir
+                {
+                    cx.emit(ExplorerEvent::PreviewFile(row.entry.path.clone()));
+                }
+            }))
             .on_action(cx.listener(|view, _: &OpenSelected, window, cx| {
                 if let Some(index) = view.selected {
                     view.activate(index, window, cx);

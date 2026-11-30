@@ -155,6 +155,7 @@ mod tests {
                             for &(path, text) in files {
                                 workspace.tabs.push(Tab::document(Reader::new(
                                     Document {
+                                        format: Default::default(),
                                         path: path.into(),
                                         kind: DocumentKind::Text,
                                         text: text.into(),

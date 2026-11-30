@@ -12,7 +12,7 @@ use std::{
 pub enum Contents {
     Local(PathBuf),
     Cached(PathBuf),
-    Text(String),
+    Text(String, superfile_core::text_format::Encoding),
     EditedPage(PageEdit, String),
 }
 
@@ -103,7 +103,7 @@ impl Contents {
         match &self {
             Self::Local(path) | Self::Cached(path) => protected.push(path.clone()),
             Self::EditedPage(page, _) => protected.push(page.path.clone()),
-            Self::Text(_) => {}
+            Self::Text(..) => {}
         }
         let destination = files::prepare_file_destination(selected_path, &protected, cancel)?;
         files::publish_file(&destination, cancel, |destination| {
@@ -129,8 +129,11 @@ impl Contents {
                     "The source file changed while copying"
                 );
             }
-            Self::Text(text) => {
-                cancel.copy(Cursor::new(text.as_bytes()), output)?;
+            Self::Text(text, encoding) => {
+                cancel.copy(
+                    Cursor::new(files::text_format::encode(text, *encoding)?),
+                    output,
+                )?;
             }
             Self::EditedPage(page, text) => {
                 crate::paged::copy_page_edit(page, &page.path, text, output, cancel)?;
@@ -192,7 +195,7 @@ mod tests {
     fn snapshots_survive_only_successful_handoffs() {
         let directory = tempfile::tempdir().unwrap();
         let build = || {
-            Contents::Text("草稿\nDraft".into())
+            Contents::Text("草稿\nDraft".into(), Default::default())
                 .prepare_in(
                     directory.path(),
                     OsStr::new("draft.txt"),

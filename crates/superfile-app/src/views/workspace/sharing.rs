@@ -93,6 +93,16 @@ impl Workspace {
         )
     }
 
+    pub(super) fn save_active_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = self.active_reader() {
+            self.share_file(
+                &Target::from_reader(reader),
+                ShareAction::SaveCopy,
+                window,
+                cx,
+            );
+        }
+    }
     fn share_file(
         &mut self,
         target: &Target,

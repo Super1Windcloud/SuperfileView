@@ -306,6 +306,7 @@ mod tests {
             roots: vec!["/项目".into(), "/项目".into(), "/项目/子目录".into()],
             tabs: vec![
                 SessionTab::File {
+                    position: None,
                     path: "/项目/a.md".into(),
                     preview: true,
                 },

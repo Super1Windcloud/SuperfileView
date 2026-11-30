@@ -74,7 +74,7 @@ impl Render for Workspace {
                                 .is_some_and(|r| r.document.path == path)
                         }) && let Some(reader) = v.tabs[i].as_reader_mut()
                         {
-                            reader.reveal_anchor(&anchor, cx);
+                            reader.reveal_anchor(&anchor, window, cx);
                         } else {
                             v.pending_anchor = Some((path, anchor));
                         }
@@ -466,6 +466,7 @@ impl Render for Workspace {
                             .rounded(px(6.))
                             .bg(cx.theme().title_bar)
                             .occlude()
+                            .children(self.text_file_menu(cx))
                             .children(self.share_file_button(cx))
                             .child(self.application_menu(cx)),
                     )
@@ -473,6 +474,29 @@ impl Render for Workspace {
                 )
             })
             .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && (view.preview_origin.is_some()
+                        || view.active_reader().is_some_and(|r| r.document.temporary))
+                {
+                    view.preview_task = None;
+                    let origin = view.preview_origin.take();
+                    if let Some(index) = view
+                        .tabs
+                        .iter()
+                        .position(|tab| tab.as_reader().is_some_and(|r| r.document.temporary))
+                    {
+                        view.close_tab(index, window, cx);
+                    }
+                    if let Some(index) = origin.and_then(|origin| {
+                        view.tabs
+                            .iter()
+                            .position(|tab| super::header::Target::from_tab(tab) == origin)
+                    }) {
+                        view.activate_tab(index, window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if view.file_fullscreen && event.keystroke.key == "escape" {
                     view.set_file_fullscreen(false, window);
                     view.sidebar_window_width = 0.;
@@ -504,6 +528,23 @@ impl Render for Workspace {
                 v.show_themes(window, cx);
                 cx.stop_propagation();
             }))
+            .on_action(
+                cx.listener(|v, _: &crate::app::actions::InspectFile, w, cx| {
+                    if let Some(reader) = v.active_reader() {
+                        reader.inspect(w, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|v, _: &crate::app::actions::FindInFiles, w, cx| {
+                    v.search_contents(w, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|v, _: &crate::app::actions::CompareOpenFiles, w, cx| {
+                    v.compare_open_files(w, cx)
+                }),
+            )
             .on_action(cx.listener(|v, _: &SearchWorkspace, w, cx| {
                 v.search.update(cx, |search, cx| search.focus(w, cx));
                 cx.notify();
@@ -526,6 +567,22 @@ impl Render for Workspace {
                     v.set_reader_preview(preview, w, cx);
                 }
             }))
+            .on_action(
+                cx.listener(|v, _: &crate::app::actions::EditDocument, w, cx| {
+                    if v.editing_locked || crate::app::workspace_editors_locked(cx) {
+                        return;
+                    }
+                    if let Some(reader) = v.active.and_then(|i| v.tabs[i].as_reader_mut())
+                        && reader.document.remote.is_none()
+                        && reader.document.user_readonly
+                    {
+                        reader.set_user_readonly(false, false, cx);
+                        reader.set_preview(false, cx);
+                        reader.focus_source(w, cx);
+                        cx.notify();
+                    }
+                }),
+            )
             .on_action(cx.listener(|v, _: &ToggleWordWrap, w, cx| v.toggle_word_wrap(w, cx)))
             .on_action(
                 cx.listener(|v, _: &gpui_kit::component::input::Copy, _, cx| {
@@ -569,6 +626,11 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|v, _: &Refresh, w, cx| v.refresh(w, cx)))
             .on_action(cx.listener(|v, _: &SaveFile, w, cx| v.save_active(w, cx)))
+            .on_action(
+                cx.listener(|v, _: &crate::app::actions::SaveFileAs, w, cx| {
+                    v.save_as_active(w, cx)
+                }),
+            )
             .on_action(cx.listener(|v, _: &CloseWindow, w, cx| {
                 if let Some(i) = v.active {
                     v.close_tab(i, w, cx);

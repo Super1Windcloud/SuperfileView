@@ -28,10 +28,10 @@ Open **Supported File Formats** from the application menu or Settings to search 
 | Appearance | Configurable accent (purple by default), Obsidian foundation palettes, and [community theme browsing, downloads, and color-variable mapping](docs/themes.md) |
 | Language | English and Simplified Chinese; follow the system or switch instantly in Settings → Language, with the selection saved between launches |
 | Text and source | Basic editing, syntax highlighting, find/replace, automatic and explicit saving, and drafts |
-| Documents and data | Markdown/HTML views, structured data, CSV/TSV tables, SQLite snapshots, and OpenAPI indexes |
+| Documents and data | Markdown/HTML views, structured data, CSV/TSV tables, transactional SQLite cell edits, and OpenAPI indexes |
 | Images and books | Raster images, SVG, GIF, electronic books, and outline/graph readers |
-| Office | DOCX/PPTX/ODT/ODP text reading and XLSX/XLSM saved-value tables |
-| PDF | On-demand page images from an immutable private snapshot, page navigation, and image detail |
+| Office | Document previews and in-place edits to supported DOCX/PPTX/XLSX/XLSM/ODT/ODS/ODP fields |
+| PDF | On-demand page images from an immutable private snapshot, text search and selection, bookmarks, and page navigation |
 | Archives | ZIP, TAR, and common compressed streams |
 
 Windows builds and basic startup have been verified locally. macOS startup and the update dialog have also been inspected. Build workflows cover Windows x64, macOS ARM64, and Linux x64; Linux native execution and installation/update acceptance across platforms remain pending.
@@ -42,7 +42,9 @@ The top-right application menu provides File and View actions, Settings, communi
 
 The workspace home groups quick actions, Recent Files, and Recent Folders into compact lists. Local opens are remembered across launches; reopening moves an item to the top. Each list initially shows five entries with Show more, and keeps up to 200 entries. Right-click an entry to open it in another window or remove only its history record. Existing workspace roots and saved local file tabs are imported once; multi-folder and SSH workspaces remain available separately. History uses the shared application database in both Debug and Release.
 
-The published 0.x releases remain under active development. PDF text search/selection, image-only and complex Office documents, legacy Office/iWork formats, font previews, full audio/video playback, OCR, and remaining format/platform gaps still require implementation or acceptance. The format catalog lists candidate routes, not a guarantee of complete support. See [feature status](docs/support.md) for details.
+The published 0.x releases remain under active development. Scan OCR, protected-document editing, Office formula recalculation and additional media codec coverage remain open. The format catalog lists candidate routes, not a guarantee of complete support. See [feature status](docs/support.md) for details.
+
+In Settings → Files, choose default views, read-only opening, temporary file-tree previews and save timing. View → Find in files searches local text and previews replacements. File → Inspect current file opens its details and raw bytes. Remote text editing requires an explicit opt-in and a manual save to an SFTP server supporting atomic replacement.
 
 ## Build and run
 

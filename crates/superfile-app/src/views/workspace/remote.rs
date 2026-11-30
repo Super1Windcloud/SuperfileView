@@ -824,9 +824,19 @@ impl Workspace {
                 view.loading = false;
                 match result {
                     Ok(content) => {
+                        if view.is_saving()
+                            || view
+                                .readers()
+                                .any(|r| r.document.path == path && r.is_dirty())
+                        {
+                            view.loading_path = None;
+                            view.drain_remote_open_paths(window, cx);
+                            cx.notify();
+                            return;
+                        }
                         let mut reader =
                             crate::views::reader::Reader::from_content(content, window, cx);
-                        reader.set_remote(session, path, cx);
+                        reader.set_remote(session, path, view.editing_locked, cx);
                         if !refresh {
                             reader.report_opened("open");
                         }
@@ -872,7 +882,7 @@ impl Workspace {
                                 window,
                                 cx,
                             );
-                            reader.set_remote(session, path, cx);
+                            reader.set_remote(session, path, view.editing_locked, cx);
                             if !refresh {
                                 reader.report_opened("open");
                             }
@@ -1004,7 +1014,7 @@ impl Workspace {
                                     crate::views::reader::Reader::from_restored_content(
                                         content, window, cx,
                                     );
-                                reader.set_remote(remote, path, cx);
+                                reader.set_remote(remote, path, view.editing_locked, cx);
                                 reader.restore_session_preview(preview, cx);
                                 reader.report_opened("restore");
                                 restored.push(reader);
@@ -1017,7 +1027,7 @@ impl Workspace {
                                     window,
                                     cx,
                                 );
-                                reader.set_remote(remote, path, cx);
+                                reader.set_remote(remote, path, view.editing_locked, cx);
                                 reader.restore_session_preview(preview, cx);
                                 reader.report_opened("restore");
                                 restored.push(reader);
@@ -1032,6 +1042,16 @@ impl Workspace {
             }
             let _ = view.update_in(cx, |view, window, cx| {
                 view.remote_restore = None;
+                if view.has_unsaved() || view.is_saving() {
+                    view.loading = false;
+                    view.error = Some(
+                        tr("Save your remote edits or save a local copy before reconnecting.")
+                            .into(),
+                    );
+                    view.drain_remote_open_paths(window, cx);
+                    cx.notify();
+                    return;
+                }
                 let preserve_app_tab = view
                     .active_tab()
                     .is_some_and(|tab| !matches!(tab, super::Tab::Document(_) | super::Tab::Start));
@@ -1079,6 +1099,12 @@ impl Workspace {
         }));
     }
     pub(super) fn reconnect_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_unsaved() || self.is_saving() {
+            self.error =
+                Some(tr("Save your remote edits or save a local copy before reconnecting.").into());
+            cx.notify();
+            return;
+        }
         let descriptor = cx
             .global::<Connections>()
             .catalog
@@ -1104,7 +1130,10 @@ impl Workspace {
         if let Some(explorer) = &self.explorer {
             explorer.update(cx, |view, cx| view.refresh(cx));
         }
-        if let Some(reader) = self.active_reader() {
+        if let Some(reader) = self.active_reader()
+            && !reader.is_dirty()
+            && !self.is_saving()
+        {
             self.read_remote_file(reader.document.path.clone(), true, window, cx);
         }
     }

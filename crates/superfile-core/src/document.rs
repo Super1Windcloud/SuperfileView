@@ -21,6 +21,7 @@ impl DocumentKind {
 pub struct Document {
     pub path: PathBuf,
     pub kind: DocumentKind,
+    pub format: crate::text_format::TextFormat,
     pub text: String,
 }
 
@@ -109,13 +110,14 @@ pub fn language_for_path(path: &Path) -> &'static str {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContentSnapshot {
     Text(std::sync::Arc<str>),
+    Formatted(std::sync::Arc<str>, crate::text_format::TextFormat),
     Fingerprint(String),
     Untracked,
 }
 impl ContentSnapshot {
     pub fn saved_text(&self) -> Option<std::sync::Arc<str>> {
         match self {
-            Self::Text(text) => Some(text.clone()),
+            Self::Text(text) | Self::Formatted(text, _) => Some(text.clone()),
             _ => None,
         }
     }

@@ -42,6 +42,19 @@ pub fn file_identity(file: &File) -> std::io::Result<(u64, u64)> {
         Ok((information.volume_serial_number(), information.file_index()))
     }
 }
+/// On POSIX, closing an independent file descriptor can release SQLite's process locks.
+pub(crate) fn path_identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(path)?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        file_identity(&File::open(path)?)
+    }
+}
 pub fn restrict_permissions(path: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {

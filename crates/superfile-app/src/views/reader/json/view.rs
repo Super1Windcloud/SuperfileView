@@ -1,4 +1,6 @@
 use crate::views::reader::contract::{ReaderHost, ReaderMetric};
+#[cfg(test)]
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::{
     base::InteractiveElementExt as _,
     component::{Icon, v_flex},
@@ -23,7 +25,10 @@ pub(super) struct JsonColors {
     pub null: Hsla,
 }
 
+type EditValue = std::rc::Rc<dyn Fn(std::ops::Range<usize>, &mut Window, &mut App) -> bool>;
+
 pub(super) struct JsonView {
+    pub(super) edit_value: Option<EditValue>,
     host: ReaderHost,
     colors: fn(&App) -> JsonColors,
     font: fn(&App) -> SharedString,
@@ -49,6 +54,7 @@ impl JsonView {
         font: fn(&App) -> SharedString,
     ) -> Self {
         Self {
+            edit_value: None,
             host,
             colors,
             font,
@@ -180,7 +186,7 @@ impl Render for JsonView {
                                 "null" => colors.null,
                                 _ => colors.bracket,
                             };
-                            div()
+                            let element = div()
                                 .id(("json-node", index))
                                 .flex()
                                 .items_center()
@@ -195,6 +201,13 @@ impl Render for JsonView {
                                 .on_double_click(cx.listener(move |view, _, window, cx| {
                                     (view.host.action)("data_tree", "value_detail", &[]);
                                     if let Some(node) = view.nodes.get(index) {
+                                        if let (Some(edit), Some(range)) =
+                                            (&view.edit_value, node.source_range.clone())
+                                            && node.full_value.is_some()
+                                            && edit(range, window, cx)
+                                        {
+                                            return;
+                                        }
                                         let text = node.full_value.as_ref().map_or_else(
                                             || node.full_key.clone(),
                                             |value| format!("{}\n\n{value}", node.full_key),
@@ -207,7 +220,11 @@ impl Render for JsonView {
                                         );
                                     }
                                 }))
-                                .when(expandable, |row| row.cursor_pointer())
+                                .when(
+                                    expandable
+                                        || node.source_range.is_some() && v.edit_value.is_some(),
+                                    |row| row.cursor_pointer(),
+                                )
                                 .child(div().w(px(14.)).flex_shrink_0().when(expandable, |v| {
                                     v.child(Icon::new(if expanded {
                                         gpui_kit::assets::IconName::ChevronDown
@@ -245,7 +262,10 @@ impl Render for JsonView {
                                         v.rebuild();
                                         cx.notify();
                                     }
-                                }))
+                                }));
+                            #[cfg(test)]
+                            let element = element.test_support();
+                            element
                         })
                         .collect()
                 }),

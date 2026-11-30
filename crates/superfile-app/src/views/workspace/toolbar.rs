@@ -134,6 +134,7 @@ impl Workspace {
             }
         }
         super::header::title_bar_control(toolbar)
+            .children(self.text_file_menu(cx))
             .children(self.share_file_button(cx))
             .child(self.application_menu(cx))
             .into_any_element()
@@ -356,6 +357,7 @@ mod tests {
                             let path = std::env::temp_dir().join(name);
                             let reader = Reader::new(
                                 Document {
+                                    format: Default::default(),
                                     kind: DocumentKind::from_path(&path),
                                     path,
                                     text: text.into(),

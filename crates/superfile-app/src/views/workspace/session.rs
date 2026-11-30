@@ -6,11 +6,20 @@ use superfile_core::session::{SessionTab, WorkspaceSession};
 
 impl Workspace {
     fn session_snapshot(&self, cx: &App) -> WorkspaceSession {
+        let (active, show_home) = match &self.preview_origin {
+            Some(origin) => (
+                self.tabs
+                    .iter()
+                    .position(|tab| super::header::Target::from_tab(tab) == *origin),
+                *origin == super::header::Target::Start,
+            ),
+            None => (self.active, self.is_home()),
+        };
         if let Some(pending) = &self.remote_restore {
             let mut session = pending.clone();
             session.name = self.workspace_name.clone();
-            session.show_home = self.is_home();
-            for reader in self.readers() {
+            session.show_home = show_home;
+            for reader in self.readers().filter(|reader| !reader.document.temporary) {
                 let tab = reader.session_tab(cx);
                 if !session
                     .tabs
@@ -26,28 +35,27 @@ impl Workspace {
             roots: self.roots.clone(),
             tabs: self
                 .readers()
-                .filter(|r| r.document.draft_directory.is_none())
+                .filter(|r| !r.document.temporary && r.document.draft_directory.is_none())
                 .map(|r| r.session_tab(cx))
                 .collect(),
-            active: self
-                .active
+            active: active
                 .filter(|index| {
-                    self.tabs[*index]
-                        .as_reader()
-                        .is_some_and(|r| r.document.draft_directory.is_none())
+                    self.tabs[*index].as_reader().is_some_and(|r| {
+                        !r.document.temporary && r.document.draft_directory.is_none()
+                    })
                 })
                 .map(|index| {
                     self.tabs[..index]
                         .iter()
                         .filter_map(Tab::as_reader)
-                        .filter(|r| r.document.draft_directory.is_none())
+                        .filter(|r| !r.document.temporary && r.document.draft_directory.is_none())
                         .count()
                 }),
             workspace_id: Some(self.recent_id.clone()),
             name: self.workspace_name.clone(),
             window_group: None,
             window_active: false,
-            show_home: self.is_home(),
+            show_home,
         }
     }
     pub(crate) fn update_session(&self, cx: &App) -> WorkspaceSession {
@@ -112,8 +120,14 @@ impl Workspace {
                 Reader::unavailable(descriptor.path().to_path_buf(), (&error).into(), window, cx)
             }
         };
-        if let SessionTab::File { preview, .. } = descriptor {
+        if let SessionTab::File {
+            preview, position, ..
+        } = descriptor
+        {
             reader.restore_session_preview(*preview, cx);
+            if let Some(position) = position {
+                reader.restore_position(position, cx);
+            }
         }
         reader.set_word_wrap(self.word_wrap, window, cx);
         reader.set_editing_locked(self.editing_locked, cx);
@@ -310,6 +324,7 @@ mod tests {
                         tabs: [&text, &markdown, &json, &missing]
                             .into_iter()
                             .map(|path| SessionTab::File {
+                                position: None,
                                 path: path.clone(),
                                 preview: path == &json,
                             })

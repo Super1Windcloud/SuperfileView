@@ -14,6 +14,9 @@ gpui_kit::actions!(
         SupportedFormats,
         InstallCli,
         SearchWorkspace,
+        FindInFiles,
+        InspectFile,
+        CompareOpenFiles,
         ToggleSidebar,
         TogglePreview,
         ToggleWordWrap,
@@ -34,6 +37,8 @@ gpui_kit::actions!(
         ManageConnections,
         AddFolder,
         SaveFile,
+        SaveFileAs,
+        EditDocument,
         Refresh,
         CloseWindow
     ]

@@ -50,10 +50,68 @@ impl JsonTree {
             loaded_text: None,
         }
     }
+    pub fn bind_editor(
+        &self,
+        editor: WeakEntity<gpui_kit::component::input::EditorState>,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = cx.entity().downgrade();
+        self.view.update(cx, |view, _| {
+            view.edit_value = Some(std::rc::Rc::new(move |range, window, cx| {
+                let (Some(tree), Some(source)) = (owner.upgrade(), editor.upgrade()) else {
+                    return false;
+                };
+                if !source.read(cx).context_menu_capabilities().is_editable() {
+                    return false;
+                }
+                let Some(snapshot) = tree.read(cx).loaded_text.clone() else {
+                    return false;
+                };
+                let Some(literal) = snapshot.as_str().get(range.clone()) else {
+                    return false;
+                };
+                let initial = literal.to_owned();
+                let format = tree.read(cx).format.clone();
+                let editor = editor.clone();
+                let owner = owner.clone();
+                super::value_edit::dialog(
+                    "Edit JSON value",
+                    initial,
+                    window,
+                    cx,
+                    move |value, window, cx| {
+                        let tree = owner
+                            .upgrade()
+                            .ok_or_else(|| anyhow::anyhow!("Document closed"))?;
+                        superfile_services::json::validate_scalar(value, &format)?;
+                        let updated = super::value_edit::replace(
+                            &editor,
+                            &snapshot,
+                            range.clone(),
+                            value.trim(),
+                            window,
+                            cx,
+                        )?;
+                        tree.update(cx, |tree, cx| tree.load_snapshot(updated, true, cx));
+                        Ok(())
+                    },
+                );
+                true
+            }));
+        });
+    }
     pub fn input_snapshot(&self) -> Option<&Arc<TextSnapshot>> {
         self.loaded_text.as_ref()
     }
     pub fn load(&mut self, text: Arc<TextSnapshot>, cx: &mut Context<Self>) {
+        self.load_snapshot(text, false, cx);
+    }
+    fn load_snapshot(
+        &mut self,
+        text: Arc<TextSnapshot>,
+        scalar_edit: bool,
+        cx: &mut Context<Self>,
+    ) {
         let same = self
             .loaded_text
             .as_ref()
@@ -62,11 +120,15 @@ impl JsonTree {
             return;
         }
         self.suspended = false;
-        let preserve_expansion = same && self.view.read(cx).initialized;
+        let preserve_expansion = (same || scalar_edit) && self.view.read(cx).initialized;
         self.task = None;
         self.loaded_text = Some(text.clone());
         self.view.update(cx, |view, cx| {
-            view.clear(!same);
+            if scalar_edit {
+                view.suspend(true);
+            } else {
+                view.clear(!same);
+            }
             cx.notify();
         });
         self.error = None;

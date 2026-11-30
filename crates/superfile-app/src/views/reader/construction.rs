@@ -21,7 +21,14 @@ impl Reader {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             Self::from_content_inner(content, autoplay, window, cx)
         })) {
-            Ok(reader) => reader,
+            Ok(mut reader) => {
+                reader.set_user_readonly(
+                    crate::app::file_policy::current(cx).open_readonly,
+                    false,
+                    cx,
+                );
+                reader
+            }
             Err(_) => Reader::unavailable(
                 path.clone(),
                 superfile_services::diagnostics::failure(&path)
@@ -99,6 +106,9 @@ impl Reader {
         let projection = Projection::new(&presentation, None, cx);
         if let Some(projection) = &projection {
             projection.set_base_dir(document.path.parent(), cx);
+            if let Renderer::Source(source) = &renderer {
+                projection.bind_editor(source.edit.editor().downgrade(), cx);
+            }
         }
         let structured_controls = presentation.structured.then(|| {
             let editor = match &renderer {
@@ -112,7 +122,7 @@ impl Reader {
             title: document.path.display().to_string().into(),
             document: DocumentSession::new(
                 document.path,
-                ContentSnapshot::Text(document.text.into()),
+                ContentSnapshot::Formatted(document.text.into(), document.format),
             )
             .with_edit(match &renderer {
                 Renderer::Source(source) => Some(source.edit.clone()),
@@ -123,6 +133,7 @@ impl Reader {
             projection,
             renderer,
         };
+        reader.apply_text_format(document.format, cx);
         reader.bind_json_menu(cx);
         reader.restore_default_preview(cx);
         reader
@@ -144,7 +155,7 @@ impl Reader {
             document: DocumentSession::new(path.clone(), ContentSnapshot::Untracked),
             structured_controls: None,
             projection: None,
-            renderer: Renderer::entity(cx.new(|cx| sqlite::SqliteReader::new(path, window, cx))),
+            renderer: Renderer::surface(sqlite::SqliteSurface::new(path, window, cx)),
         }
     }
     pub(super) fn from_native_playback(
@@ -165,13 +176,14 @@ impl Reader {
                     cx.new(|cx| audio::AudioReader::new(path, folder, shuffle, autoplay, cx)),
                 )
             } else {
-                Renderer::entity(cx.new(|cx| {
+                let view = cx.new(|cx| {
                     if autoplay {
                         document::DocumentReader::new(path, folder, shuffle, cx)
                     } else {
                         document::DocumentReader::new_paused(path, folder, shuffle, cx)
                     }
-                }))
+                });
+                Renderer::Surface(Box::new(document::DocumentSurface::new(view, cx)))
             },
         }
     }
@@ -193,9 +205,7 @@ impl Reader {
         let presentation = TextPresentation::for_path(&path);
         let projection = Projection::new(&presentation, Some(&path), cx);
         let html = (presentation.markup == Some(MarkupFormat::Html)).then(|| {
-            let active = cx
-                .try_global::<crate::app::ReaderPreferences>()
-                .is_none_or(|prefs| prefs.html_preview);
+            let active = crate::app::file_policy::default_preview("html", cx);
             (
                 cx.new(|cx| document::DocumentReader::html(path.clone(), None, window, cx)),
                 active,

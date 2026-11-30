@@ -49,11 +49,13 @@ pub(super) enum Request {
         column: usize,
         offset: usize,
     },
+    EditCell,
     CloseDetail,
     Copy(String),
 }
 #[derive(Default)]
 pub(super) struct Status {
+    pub editable_cell: bool,
     pub table: String,
     pub page: usize,
     pub total: Option<u64>,
@@ -642,6 +644,16 @@ impl Render for SqliteView {
                                     },
                                 )),
                             )
+                            .when(self.status.editable_cell, |bar| {
+                                bar.child(
+                                    Button::new("sqlite-edit-cell")
+                                        .small()
+                                        .label(tr("Edit cell…"))
+                                        .on_click(
+                                            cx.listener(|_, _, _, cx| cx.emit(Request::EditCell)),
+                                        ),
+                                )
+                            })
                             .child(div().flex_1())
                             .child(
                                 crate::views::icon_button(

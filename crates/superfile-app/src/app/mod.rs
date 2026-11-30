@@ -11,6 +11,7 @@ pub(crate) mod document_session;
 pub(crate) mod edit_session;
 pub(crate) mod editor_font;
 pub(crate) mod file_icon_theme;
+pub(crate) mod file_policy;
 #[cfg(target_os = "macos")]
 mod icon;
 mod image_http;
@@ -432,6 +433,10 @@ pub fn run() -> Result<()> {
             log::error!("Cannot restore workspace windows: {error:#}");
             Default::default()
         });
+    let file_policy = superfile_services::preferences::file_policy().unwrap_or_else(|error| {
+        log::warn!("Cannot load file preferences: {error:#}");
+        Default::default()
+    });
     let word_wrap = superfile_services::preferences::word_wrap();
     let shortcut_overrides =
         superfile_services::preferences::shortcut_overrides().unwrap_or_else(|error| {
@@ -545,6 +550,7 @@ pub fn run() -> Result<()> {
             let accent_write = theme::take_write(cx);
             let code_theme_write = code_theme::take_write(cx);
             let text_zoom_write = text_zoom::take_write(cx);
+            let policy_write = file_policy::take_write(cx);
             let ui_font_write = ui_font_size::take_write(cx);
             let shortcut_write = shortcuts::take_write(cx);
             let file_icon_theme_write = file_icon_theme::take_write(cx);
@@ -568,6 +574,9 @@ pub fn run() -> Result<()> {
                     write.await;
                 }
                 if let Some(write) = text_zoom_write {
+                    write.await;
+                }
+                if let Some(write) = policy_write {
                     write.await;
                 }
                 if let Some(write) = ui_font_write {
@@ -635,6 +644,7 @@ pub fn run() -> Result<()> {
         load_recent_workspaces(cx);
         recent_paths::init(cx);
         languages::init();
+        file_policy::init(file_policy, cx);
         cx.set_global(ReaderPreferences {
             word_wrap,
             html_preview,
@@ -689,12 +699,14 @@ pub fn run() -> Result<()> {
             KeyBinding::new("secondary-n", NewFile, None),
             KeyBinding::new("secondary-o", OpenFile, None),
             KeyBinding::new("secondary-s", SaveFile, None),
+            KeyBinding::new("secondary-shift-s", actions::SaveFileAs, None),
             KeyBinding::new("secondary-shift-o", OpenFolder, None),
             KeyBinding::new("secondary-r", Refresh, None),
             KeyBinding::new("secondary-w", CloseWindow, None),
             KeyBinding::new("secondary-shift-w", CloseWorkspace, None),
             KeyBinding::new("secondary-alt-o", AddFolder, None),
             KeyBinding::new("secondary-p", SearchWorkspace, None),
+            KeyBinding::new("secondary-shift-f", actions::FindInFiles, None),
             KeyBinding::new("secondary-f", gpui_kit::component::input::Search, None),
             KeyBinding::new("secondary-g", crate::views::NextMatch, None),
             KeyBinding::new("secondary-shift-g", crate::views::PreviousMatch, None),

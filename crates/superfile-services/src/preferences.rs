@@ -504,6 +504,56 @@ fn save_accent_color_in(db: &rusqlite::Connection, color: AccentColor) -> Result
     set_setting(db, "accent-color", &color.hex())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SaveMode {
+    Manual,
+    #[default]
+    After800ms,
+    After2s,
+    After5s,
+}
+
+impl SaveMode {
+    pub fn delay(self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_millis(match self {
+            Self::Manual => return None,
+            Self::After800ms => 800,
+            Self::After2s => 2000,
+            Self::After5s => 5000,
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DefaultView {
+    #[default]
+    LastUsed,
+    Source,
+    Preview,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FilePolicy {
+    pub save_mode: SaveMode,
+    pub open_readonly: bool,
+    pub preview_on_click: bool,
+    pub markdown: DefaultView,
+    pub html: DefaultView,
+    pub csv: DefaultView,
+}
+
+pub fn file_policy() -> Result<FilePolicy> {
+    Ok(get("file-policy")?
+        .map(|v| serde_json::from_str(&v))
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub fn save_file_policy(policy: FilePolicy) -> Result<()> {
+    set("file-policy", &serde_json::to_string(&policy)?)
+}
+
 fn preview_key(kind: &str) -> Result<String> {
     anyhow::ensure!(
         matches!(kind, "html" | "markdown" | "csv"),

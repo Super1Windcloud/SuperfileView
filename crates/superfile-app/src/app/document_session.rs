@@ -12,11 +12,17 @@ pub(crate) struct DocumentVersion {
 }
 
 pub(crate) struct DocumentSession {
+    pub merge_pending: bool,
+    pub temporary: bool,
+    pub remote_editing: bool,
     pub remote: Option<superfile_services::remote::Session>,
     pub remote_version: Option<superfile_services::remote::RemoteVersion>,
     pub path: PathBuf,
     pub edit: Option<super::edit_session::EditSession>,
     pub snapshot: ContentSnapshot,
+    pub text_format: superfile_core::text_format::TextFormat,
+    pub encoding_override: Option<superfile_core::text_format::Encoding>,
+    pub user_readonly: bool,
     pub draft_directory: Option<PathBuf>,
     pub recovery_key: Option<String>,
     version: DocumentVersion,
@@ -25,11 +31,17 @@ impl DocumentSession {
     pub fn new(path: PathBuf, snapshot: ContentSnapshot) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
+            merge_pending: false,
+            temporary: false,
+            remote_editing: false,
             remote: None,
             remote_version: None,
             path,
             edit: None,
             snapshot,
+            text_format: Default::default(),
+            encoding_override: None,
+            user_readonly: false,
             draft_directory: None,
             recovery_key: None,
             version: DocumentVersion {
@@ -39,6 +51,17 @@ impl DocumentSession {
         }
     }
     pub fn with_edit(mut self, edit: Option<super::edit_session::EditSession>) -> Self {
+        if edit.is_some() && self.snapshot.saved_text().is_some() {
+            self.recovery_key = Some(format!(
+                "{}-{}-{}",
+                std::process::id(),
+                self.version.id,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ));
+        }
         self.edit = edit;
         self
     }
@@ -53,7 +76,11 @@ impl DocumentSession {
         self.version.revision += 1;
     }
     pub fn inherit_identity(&mut self, previous: &Self) {
+        self.temporary = previous.temporary;
         self.remote = previous.remote.clone();
+        self.remote_editing = previous.remote_editing;
+        self.encoding_override = previous.encoding_override;
+        self.user_readonly = previous.user_readonly;
         self.version = previous.version;
         self.advance_revision();
         self.recovery_key.clone_from(&previous.recovery_key);

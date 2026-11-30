@@ -21,6 +21,11 @@ impl Render for ValueEditor {
 pub(super) struct SqliteReader {
     path: PathBuf,
     images_database: Option<PathBuf>,
+    workbook: bool,
+    write_locked: bool,
+    edit_target: Option<Arc<browser::CellEdit>>,
+    writing: std::rc::Rc<std::cell::Cell<bool>>,
+    write_task: Option<Task<()>>,
     active: bool,
     refresh_pending: bool,
     database: Option<Arc<Database>>,
@@ -90,6 +95,11 @@ impl SqliteReader {
         let mut reader = Self {
             path,
             images_database,
+            workbook,
+            write_locked: false,
+            edit_target: None,
+            writing: Default::default(),
+            write_task: None,
             active: true,
             refresh_pending: false,
             database: None,
@@ -121,13 +131,18 @@ impl SqliteReader {
             more: self.more,
             error: self.error.clone(),
             count_error: self.count_error,
-            busy: self.task.is_some() || self.refresh_task.is_some(),
+            busy: self.task.is_some() || self.refresh_task.is_some() || self.writing.get(),
+            editable_cell: self.edit_target.is_some()
+                && !self.write_locked
+                && !self.workbook
+                && !self.writing.get(),
         };
         self.view.update(cx, |view, cx| view.set_status(status, cx));
         cx.notify();
     }
     fn clear_detail(&mut self, cx: &mut App) {
         self.detail = None;
+        self.edit_target = None;
         self.view.update(cx, |view, _| view.clear_detail());
     }
     fn apply_search(&mut self, cx: &mut App) {
@@ -265,6 +280,7 @@ impl SqliteReader {
                 column,
                 offset,
             } => self.load_value(row, column, offset, window, cx),
+            Request::EditCell => self.edit_cell(window, cx),
             Request::CloseDetail => {
                 self.detail_task = None;
                 self.clear_detail(cx);
@@ -273,6 +289,69 @@ impl SqliteReader {
             Request::Copy(value) => cx.write_to_clipboard(ClipboardItem::new_string(value)),
         }
     }
+    fn edit_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workbook || self.write_locked || self.writing.get() {
+            return;
+        }
+        let Some(target) = self.edit_target.clone() else {
+            return;
+        };
+        let Some(db) = self.database.clone() else {
+            return;
+        };
+        let owner = cx.entity().downgrade();
+        super::value_edit::dialog(
+            "Edit SQLite value (JSON scalar or X'hex')",
+            target.literal(),
+            window,
+            cx,
+            move |input, _, cx| {
+                let value = browser::CellValue::parse(input)?;
+                owner.update(cx, |view, cx| -> anyhow::Result<()> {
+                    anyhow::ensure!(
+                        !view.write_locked
+                            && !view.workbook
+                            && view.active
+                            && !view.writing.get()
+                            && view
+                                .database
+                                .as_ref()
+                                .is_some_and(|live| Arc::ptr_eq(live, &db))
+                            && view
+                                .edit_target
+                                .as_ref()
+                                .is_some_and(|live| Arc::ptr_eq(live, &target)),
+                        "Cell selection changed. Reopen the value."
+                    );
+                    let db = db.clone();
+                    let target = target.clone();
+                    let (cancel, guard) = Cancellation::task();
+                    let work = cx
+                        .background_executor()
+                        .spawn(async move { db.write_cell(&target, value, &cancel) });
+                    view.writing.set(true);
+                    view.write_task = Some(cx.spawn(async move |view, cx| {
+                        let _guard = guard;
+                        let result = work.await;
+                        let _ = view.update(cx, |view, cx| {
+                            view.writing.set(false);
+                            view.write_task = None;
+                            match result {
+                                Ok(()) => {
+                                    view.clear_detail(cx);
+                                    view.refresh(view.path.clone(), cx);
+                                }
+                                Err(error) => view.error = Some(error.to_string()),
+                            }
+                            view.sync(cx);
+                        });
+                    }));
+                    view.sync(cx);
+                    Ok(())
+                })?
+            },
+        );
+    }
     fn open_database(&mut self, cx: &mut Context<Self>) {
         self.refresh_pending = false;
         self.error = None;
@@ -280,13 +359,20 @@ impl SqliteReader {
         let (cancel, guard) = Cancellation::task();
         let telemetry_started = std::time::Instant::now();
         let source = self.path.clone();
+        let workbook = self.workbook;
         let work = reader_jobs::run_with_scheduler(
             cx.background_executor().clone(),
             self.scheduler.clone(),
             JobClass::Projection,
             Priority::Interactive,
             cancel,
-            move |cancel| browser::open(&source, cancel),
+            move |cancel| {
+                if workbook {
+                    browser::open(&source, cancel)
+                } else {
+                    browser::open_local(&source, cancel)
+                }
+            },
         );
         self.task = Some(cx.spawn(async move |view, cx| {
             let _guard = guard;
@@ -331,6 +417,7 @@ impl SqliteReader {
         let mut query = previous.clone();
         let source = path.clone();
         let images_database = self.images_database.clone();
+        let workbook = self.workbook;
         let (cancel, guard) = Cancellation::task();
         let work = reader_jobs::run_with_scheduler(
             cx.background_executor().clone(),
@@ -339,7 +426,11 @@ impl SqliteReader {
             Priority::Background,
             cancel,
             move |cancel| {
-                let database = browser::open(&source, cancel)?;
+                let database = if workbook {
+                    browser::open(&source, cancel)?
+                } else {
+                    browser::open_local(&source, cancel)?
+                };
                 if !database.tables.contains(&query.table) {
                     query.table = database.tables.first().cloned().unwrap_or_default();
                     query.page = 0;
@@ -412,6 +503,7 @@ impl SqliteReader {
                                 cx,
                             );
                         });
+                        view.clear_detail(cx);
                         view.query = query;
                         view.database = Some(database);
                     }
@@ -717,7 +809,15 @@ impl SqliteReader {
             JobClass::Projection,
             Priority::Interactive,
             cancel,
-            move |cancel| db.value(&query, row, column, offset, cancel),
+            move |cancel| {
+                let value = db.value(&query, row, column, offset, cancel)?;
+                let edit = if offset == 0 && !value.1 {
+                    db.editable_cell(&query, row, column, cancel).ok().flatten()
+                } else {
+                    None
+                };
+                Ok((value, edit))
+            },
         );
         self.detail_task = Some(cx.spawn_in(window, async move |view, cx| {
             let _guard = guard;
@@ -731,7 +831,8 @@ impl SqliteReader {
             let _ = view.update_in(cx, |view, window, cx| {
                 view.detail_task = None;
                 match result {
-                    Ok((text, more)) => {
+                    Ok(((text, more), edit)) => {
+                        view.edit_target = edit.map(Arc::new);
                         let editor = cx.new(|cx| {
                             ValueEditor(super::source::SourceReader::new(
                                 &text,
@@ -824,20 +925,62 @@ impl Render for SqliteReader {
     }
 }
 
-impl crate::views::reader::contract::ReaderView for super::surface::SurfaceEntity<SqliteReader> {
+pub(super) struct SqliteSurface {
+    view: Entity<SqliteReader>,
+    writing: std::rc::Rc<std::cell::Cell<bool>>,
+}
+impl SqliteSurface {
+    pub(super) fn new(path: PathBuf, window: &mut Window, cx: &mut App) -> Self {
+        let view = cx.new(|cx| SqliteReader::new(path, window, cx));
+        let writing = view.read(cx).writing.clone();
+        Self { view, writing }
+    }
+}
+impl super::contract::ReaderPersistence for SqliteSurface {
+    fn is_persisting(&self) -> bool {
+        self.writing.get()
+    }
+    fn take_write(&self, cx: &mut App) -> Option<Task<()>> {
+        self.view.update(cx, |view, _| view.write_task.take())
+    }
+}
+
+impl crate::views::reader::contract::ReaderView for SqliteSurface {
+    fn operations(&self) -> super::contract::ReaderOperations<'_> {
+        super::contract::ReaderOperations {
+            persistence: Some(self),
+            ..Default::default()
+        }
+    }
     fn kind(&self) -> &'static str {
         "sqlite"
     }
     fn render(&mut self, _cx: &mut App) -> AnyElement {
-        self.0.clone().into_any_element()
+        self.view.clone().into_any_element()
     }
     fn set_active(&self, active: bool, cx: &mut App) {
-        self.update(cx, |view, cx| view.set_active(active, cx));
+        self.view.update(cx, |view, cx| view.set_active(active, cx));
     }
 }
-impl super::surface::ReaderSurface for super::surface::SurfaceEntity<SqliteReader> {
+impl super::surface::ReaderSurface for SqliteSurface {
+    fn edit_hint(&self, cx: &App) -> Option<&'static str> {
+        let view = self.view.read(cx);
+        (!view.write_locked
+            && view
+                .database
+                .as_ref()
+                .is_some_and(|db| db.can_edit_source()))
+        .then_some("Edit supported table cells")
+    }
+    fn set_write_locked(&self, locked: bool, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            view.write_locked = locked;
+            view.sync(cx);
+        });
+    }
     fn file_detail(&self, cx: &App) -> Option<String> {
-        self.read(cx)
+        self.view
+            .read(cx)
             .database
             .as_ref()
             .map(|db| super::statistics::count_label("Tables / Views", db.tables.len()))
@@ -854,7 +997,7 @@ impl super::surface::ReaderSurface for super::surface::SurfaceEntity<SqliteReade
                 stamp: if force {
                     None
                 } else {
-                    self.read(cx).source_stamp()
+                    self.view.read(cx).source_stamp()
                 },
             },
         )
@@ -867,7 +1010,8 @@ impl super::surface::ReaderSurface for super::surface::SurfaceEntity<SqliteReade
         let superfile_services::documents::Content::Sqlite(path) = content else {
             return false;
         };
-        self.update(cx, |view, cx| view.refresh(path.clone(), cx));
+        self.view
+            .update(cx, |view, cx| view.refresh(path.clone(), cx));
         true
     }
 }
@@ -942,6 +1086,48 @@ mod tests {
             );
             cells
         })
+    }
+
+    #[gpui_kit::test]
+    fn cell_edit_dialog_writes_the_original_database_and_refreshes_the_grid(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::test::TestWindowExt;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("edit.db");
+        create_database(&path);
+        let (handle, reader) = open(cx, &path);
+        emit(
+            cx,
+            &reader,
+            Request::Detail {
+                row: 0,
+                column: 2,
+                offset: 0,
+            },
+        );
+        settle(cx, &reader);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("sqlite-edit-cell", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_input(handle, "\"updated field\"");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("apply-field-value", cx);
+        })
+        .unwrap();
+        settle(cx, &reader);
+        assert_eq!(cells(cx, &reader)[0][2], "updated field");
+        let db = rusqlite::Connection::open(path).unwrap();
+        assert_eq!(
+            db.query_row("SELECT body FROM alpha WHERE id=1", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "updated field"
+        );
     }
 
     #[gpui_kit::test]

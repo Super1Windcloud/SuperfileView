@@ -24,6 +24,7 @@ pub(super) struct CsvTable {
     base_dir: Option<PathBuf>,
     delimiter: u8,
     format: &'static str,
+    filter: String,
     row_start: usize,
     column_start: usize,
     previous: Vec<usize>,
@@ -41,6 +42,35 @@ impl CsvTable {
                 super::source::show_text_dialog,
             )
         });
+        let owner = cx.entity().downgrade();
+        view.update(cx, |view, _| {
+            view.filter_rows = Some(std::rc::Rc::new(move |window, cx| {
+                let Some(table) = owner.upgrade() else {
+                    return;
+                };
+                let current = table.read(cx).filter.clone();
+                let owner = owner.clone();
+                super::value_edit::dialog(
+                    "Filter rows",
+                    current,
+                    window,
+                    cx,
+                    move |filter, _, cx| {
+                        let table = owner
+                            .upgrade()
+                            .ok_or_else(|| anyhow::anyhow!("Document closed"))?;
+                        table.update(cx, |table, cx| {
+                            table.filter = filter.to_owned();
+                            table
+                                .view
+                                .update(cx, |view, _| view.filter = filter.to_owned());
+                            table.reload(cx);
+                        });
+                        Ok(())
+                    },
+                );
+            }))
+        });
         let subscription = cx.subscribe(&view, |table, _, request, cx| table.request(*request, cx));
         Self {
             suspended: false,
@@ -48,6 +78,7 @@ impl CsvTable {
             base_dir: None,
             delimiter: b',',
             format: "CSV",
+            filter: String::new(),
             row_start: 0,
             column_start: 0,
             previous: Vec::new(),
@@ -55,6 +86,79 @@ impl CsvTable {
             view,
             _subscription: subscription,
         }
+    }
+    pub fn bind_editor(
+        &self,
+        editor: WeakEntity<gpui_kit::component::input::EditorState>,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = cx.entity().downgrade();
+        self.view.update(cx, |view, _| {
+            view.edit_cell = Some(std::rc::Rc::new(
+                move |origin, column, value, window, cx| {
+                    let (Some(table), Some(source)) = (owner.upgrade(), editor.upgrade()) else {
+                        return false;
+                    };
+                    if !source.read(cx).context_menu_capabilities().is_editable() {
+                        return false;
+                    }
+                    let Some(Source::Text(snapshot)) = table.read(cx).source.clone() else {
+                        return false;
+                    };
+                    let delimiter = table.read(cx).delimiter;
+                    let Some(range) = superfile_services::csv::cell_range(
+                        snapshot.as_str(),
+                        origin.byte,
+                        column,
+                        delimiter,
+                        value,
+                    ) else {
+                        return false;
+                    };
+                    let owner = owner.clone();
+                    let editor = editor.clone();
+                    let initial = value.to_owned();
+                    super::value_edit::dialog(
+                        "Edit cell",
+                        initial.clone(),
+                        window,
+                        cx,
+                        move |value, window, cx| {
+                            if value == initial {
+                                return Ok(());
+                            }
+                            let table = owner
+                                .upgrade()
+                                .ok_or_else(|| anyhow::anyhow!("Document closed"))?;
+                            let encoded = superfile_services::csv::encode_cell(
+                                value,
+                                &snapshot.as_str()[range.clone()],
+                                delimiter,
+                            );
+                            let updated = super::value_edit::replace(
+                                &editor,
+                                &snapshot,
+                                range.clone(),
+                                &encoded,
+                                window,
+                                cx,
+                            )?;
+                            table.update(cx, |table, cx| {
+                                table.source = Some(Source::Text(updated));
+                                if table.filter.is_empty() {
+                                    table.view.update(cx, |view, _| view.suspend(true));
+                                    table.load_page(cx);
+                                } else {
+                                    table.reload(cx);
+                                }
+                            });
+                            Ok(())
+                        },
+                    );
+                    true
+                },
+            ));
+        });
     }
     pub fn set_base_dir(&mut self, dir: Option<&Path>) {
         self.base_dir = dir.map(Path::to_path_buf);
@@ -212,6 +316,7 @@ impl CsvTable {
         });
         let (delimiter, row, column) = (self.delimiter, self.row_start, self.column_start);
         let base_dir = self.base_dir.clone();
+        let filter = self.filter.clone();
         let (cancel, guard) = superfile_services::work::Cancellation::task();
         let telemetry_started = std::time::Instant::now();
         let work = reader_jobs::run(
@@ -221,25 +326,29 @@ impl CsvTable {
             cancel,
             move |cancel| {
                 let is_geo = matches!(source, Source::GeoText(_) | Source::GeoFile(_));
-                let page = match source {
+                let (page, origins) = match source {
                     Source::GeoText(text) => {
                         superfile_services::geo::read_page(text.as_str().as_bytes(), row, cancel)
+                            .map(|page| (page, Vec::new()))
                     }
                     Source::GeoFile(path) => {
                         superfile_services::geo::read_page(std::fs::File::open(path)?, row, cancel)
+                            .map(|page| (page, Vec::new()))
                     }
-                    Source::Text(text) => superfile_services::csv::read_page(
+                    Source::Text(text) => superfile_services::csv::read_filtered_page(
                         text.as_str().as_bytes(),
                         delimiter,
                         row,
                         column,
+                        &filter,
                         cancel,
                     ),
-                    Source::File(path) => superfile_services::csv::read_page(
+                    Source::File(path) => superfile_services::csv::read_filtered_page(
                         std::fs::File::open(path)?,
                         delimiter,
                         row,
                         column,
+                        &filter,
                         cancel,
                     ),
                 }?;
@@ -248,7 +357,7 @@ impl CsvTable {
                 } else {
                     resolve_page_images(&page, base_dir.as_deref(), cancel)?
                 };
-                Ok((page, images))
+                Ok((page, images, origins))
             },
         );
         self.task = Some(cx.spawn(async move |view, cx| {
@@ -259,7 +368,10 @@ impl CsvTable {
                 view.task = None;
                 view.view.update(cx, |table, cx| {
                     match result {
-                        Ok((page, images)) => table.publish(page, images),
+                        Ok((page, images, origins)) => {
+                            table.origins = origins;
+                            table.publish(page, images);
+                        }
                         Err(error) => {
                             table.fail(format!("Cannot show {} table: {error:#}", view.format))
                         }

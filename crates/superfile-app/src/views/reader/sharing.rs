@@ -17,7 +17,11 @@ pub(crate) struct ShareSource {
 
 enum Body {
     Disk(PathBuf, Option<Session>),
-    Text(Rope, Option<PageEdit>),
+    Text(
+        Rope,
+        Option<PageEdit>,
+        superfile_core::text_format::Encoding,
+    ),
 }
 
 impl ShareSource {
@@ -46,8 +50,8 @@ impl Body {
         match self {
             Self::Disk(path, Some(session)) => (Contents::Cached(path), Some(session)),
             Self::Disk(path, None) => (Contents::Local(path), None),
-            Self::Text(text, Some(page)) => (Contents::EditedPage(page, text.to_string()), None),
-            Self::Text(text, None) => (Contents::Text(text.to_string()), None),
+            Self::Text(text, Some(page), _) => (Contents::EditedPage(page, text.to_string()), None),
+            Self::Text(text, None, encoding) => (Contents::Text(text.to_string(), encoding), None),
         }
     }
 }
@@ -75,7 +79,12 @@ impl Reader {
         let directory = draft
             .cloned()
             .or_else(|| original.as_ref()?.parent().map(Path::to_path_buf));
-        let body = if draft.is_some() || self.is_dirty() {
+        let body = if draft.is_some()
+            || self.is_dirty()
+            || (remote.is_some()
+                && self.document.remote_editing
+                && self.document.snapshot.saved_text().is_some())
+        {
             let editor = self
                 .editor()
                 .context("The editable document is unavailable")?;
@@ -88,7 +97,11 @@ impl Reader {
             } else {
                 None
             };
-            Body::Text(editor.read(cx).text().clone(), page)
+            Body::Text(
+                editor.read(cx).text().clone(),
+                page,
+                self.document.text_format.encoding,
+            )
         } else {
             let source = match &remote {
                 Some(session) => session.cache_path(path)?,

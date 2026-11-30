@@ -170,7 +170,7 @@ pub(super) fn index_sheet(
     )?;
     Ok(path)
 }
-fn coordinate(value: &str) -> Option<(u64, u64)> {
+pub(crate) fn coordinate(value: &str) -> Option<(u64, u64)> {
     let value = value.trim_start_matches('$');
     let mut column = 0_u64;
     let mut digits = 0;

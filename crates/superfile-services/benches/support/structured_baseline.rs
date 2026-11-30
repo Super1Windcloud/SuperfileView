@@ -84,6 +84,7 @@ pub(crate) fn nodes_for_value(value: Value) -> Result<Vec<JsonNode>> {
             _ => Some(value.to_string()),
         };
         nodes.push(JsonNode {
+            source_range: None,
             full_key: key.clone(),
             full_value,
             key: key.chars().take(reader_limits::JSON_FIELD_CHARS).collect(),

@@ -26,6 +26,9 @@ pub trait PlaybackState {
 }
 
 pub trait ReaderPersistence {
+    fn has_pending_input(&self) -> bool {
+        false
+    }
     fn is_persisting(&self) -> bool;
     fn take_write(&self, cx: &mut App) -> Option<Task<()>>;
 }

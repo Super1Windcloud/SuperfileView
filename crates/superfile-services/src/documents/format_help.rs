@@ -37,6 +37,8 @@ pub enum Editing {
     Source,
     ReadOnly,
     TextOnly,
+    OfficeFields,
+    DatabaseCells,
 }
 
 pub struct FormatHelp {
@@ -118,7 +120,7 @@ fn capability(path: &Path) -> Option<(Preview, Editing)> {
             Preview::Container
         })
     } else if FormatSet::Sqlite.matches(path) {
-        read_only(Preview::Sqlite)
+        Some((Preview::Sqlite, Editing::DatabaseCells))
     } else if FormatSet::Safetensors.matches(path) {
         read_only(Preview::BinaryReport)
     } else if FormatSet::Image.matches(path) {
@@ -126,9 +128,16 @@ fn capability(path: &Path) -> Option<(Preview, Editing)> {
     } else if FormatSet::Pdf.matches(path) {
         read_only(Preview::Pdf)
     } else if crate::rich_documents::is_workbook_extension(extension) {
-        read_only(Preview::Workbook)
+        Some((
+            Preview::Workbook,
+            if crate::office_edit::supports(path) {
+                Editing::OfficeFields
+            } else {
+                Editing::ReadOnly
+            },
+        ))
     } else if crate::rich_documents::is_fixed_document_extension(extension) {
-        read_only(Preview::DocumentPages)
+        Some((Preview::DocumentPages, Editing::OfficeFields))
     } else if FormatSet::NativeFont.matches(path) {
         read_only(Preview::Font)
     } else if matches!(extension, "doc" | "ppt" | "rtf") || FormatSet::Iwork.matches(path) {
@@ -175,11 +184,11 @@ mod tests {
             (".svg", Preview::Image, Editing::ReadOnly),
             (".fb2.zip", Preview::Book, Editing::ReadOnly),
             (".tar.gz", Preview::Archive, Editing::ReadOnly),
-            (".docx", Preview::DocumentPages, Editing::ReadOnly),
-            (".ods", Preview::Workbook, Editing::ReadOnly),
+            (".docx", Preview::DocumentPages, Editing::OfficeFields),
+            (".ods", Preview::Workbook, Editing::OfficeFields),
             (".doc", Preview::OfficeText, Editing::ReadOnly),
             (".ttf", Preview::Font, Editing::ReadOnly),
-            (".xlsx", Preview::Workbook, Editing::ReadOnly),
+            (".xlsx", Preview::Workbook, Editing::OfficeFields),
             (".plist", Preview::BinaryPlist, Editing::TextOnly),
         ] {
             let entry = entries.iter().find(|entry| entry.name == name).unwrap();

@@ -12,6 +12,20 @@ impl<T> std::ops::Deref for SurfaceEntity<T> {
 }
 
 pub(super) trait ReaderSurface: crate::views::reader::contract::ReaderView {
+    fn go_to_line(&self, _line: usize, _cx: &mut App) {}
+    fn edit_hint(&self, _cx: &App) -> Option<&'static str> {
+        None
+    }
+    fn set_write_locked(&self, _locked: bool, _cx: &mut App) {}
+    fn reading_position(&self, _cx: &App) -> Option<superfile_core::session::ReadingPosition> {
+        None
+    }
+    fn restore_position(
+        &self,
+        _position: &superfile_core::session::ReadingPosition,
+        _cx: &mut App,
+    ) {
+    }
     fn file_detail(&self, _cx: &App) -> Option<String> {
         None
     }

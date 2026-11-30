@@ -46,15 +46,8 @@ impl MarkupReader {
         let html = format == MarkupFormat::Html
             || (format == MarkupFormat::Converted
                 && superfile_services::text_formats::renders_html(path));
-        let preview = cx
-            .try_global::<crate::app::ReaderPreferences>()
-            .is_none_or(|preferences| {
-                if html {
-                    preferences.html_preview
-                } else {
-                    preferences.markdown_preview
-                }
-            });
+        let preview =
+            crate::app::file_policy::default_preview(if html { "html" } else { "markdown" }, cx);
         let format_path = (format == MarkupFormat::Converted).then(|| path.to_path_buf());
         let preview_content = if format_path.is_some() { "" } else { text };
         let normalized = (!html)

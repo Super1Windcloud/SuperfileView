@@ -1,12 +1,23 @@
+pub mod text_format;
 use crate::limits as reader_limits;
 use crate::platform::{file_identity, replacement};
 use std::{fs::File, io::Read, path::Path};
+use superfile_core::text_format::{Encoding, TextFormat};
 
 use anyhow::{Context, Result, ensure};
 use superfile_core::{Document, DocumentKind};
 
 /// In-memory editing budget; larger files use editable streaming-save pages.
 pub const MAX_DOCUMENT_BYTES: u64 = reader_limits::TEXT_EDITABLE_BYTES;
+
+#[derive(Debug)]
+pub struct SaveConflict;
+impl std::fmt::Display for SaveConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("File changed on disk. Your edits are still open.")
+    }
+}
+impl std::error::Error for SaveConflict {}
 
 pub(crate) static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -173,9 +184,21 @@ pub fn save_new_document(
     text: &str,
     cancel: &crate::work::Cancellation,
 ) -> Result<std::path::PathBuf> {
-    ensure!(!text.contains('\0'), "Text contains a null byte");
+    save_new_encoded(destination, text, Encoding::Utf8, cancel)
+}
+pub fn destination_format(destination: &DraftDestination, mut format: TextFormat) -> TextFormat {
+    format.rules = text_format::editor_rules(&destination.selected);
+    format
+}
+pub fn save_new_encoded(
+    destination: &DraftDestination,
+    text: &str,
+    encoding: Encoding,
+    cancel: &crate::work::Cancellation,
+) -> Result<std::path::PathBuf> {
+    let bytes = text_format::encode(text, encoding)?;
     publish_file(destination, cancel, |output| {
-        cancel.copy(std::io::Cursor::new(text.as_bytes()), output)?;
+        cancel.copy(std::io::Cursor::new(bytes), output)?;
         Ok(())
     })
 }
@@ -235,6 +258,13 @@ pub fn read_document_cancellable(
     path: &Path,
     cancel: &crate::work::Cancellation,
 ) -> Result<Document> {
+    read_with_encoding(path, None, cancel)
+}
+pub fn read_with_encoding(
+    path: &Path,
+    requested: Option<Encoding>,
+    cancel: &crate::work::Cancellation,
+) -> Result<Document> {
     cancel.check()?;
     ensure!(path.is_file(), "Not a regular file: {}", path.display());
     let file = File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
@@ -255,18 +285,31 @@ pub fn read_document_cancellable(
         bytes.len() as u64 <= MAX_DOCUMENT_BYTES,
         "Use editable pages for this document",
     )?;
-    ensure!(
-        !bytes.contains(&0),
-        "Binary files are not supported: {}",
-        path.display()
-    );
-    let text = String::from_utf8(bytes)
-        .with_context(|| format!("File is not UTF-8: {}", path.display()))?;
+    let (text, format) = text_format::decode(bytes, path, requested)
+        .with_context(|| format!("Cannot decode {}", path.display()))?;
+    reader_limits::preview_budget(
+        text.len() as u64 <= MAX_DOCUMENT_BYTES,
+        "Decoded document exceeds editor limit",
+    )?;
     Ok(Document {
         path: std::path::absolute(path)?,
         kind: DocumentKind::from_path(path),
+        format,
         text,
     })
+}
+
+/// Three-way line merge against the exact snapshot originally opened.
+pub fn merge_text(base: &str, local: &str, disk: &str) -> Result<(String, bool)> {
+    // Diff engines retain line indexes and scratch space in addition to the three inputs.
+    ensure!(
+        base.len().max(local.len()).max(disk.len()) <= 4 * 1024 * 1024,
+        "Merge limit is 4 MiB per version. Use Compare with Disk or Save As."
+    );
+    match diffy::merge(base, local, disk) {
+        Ok(text) => Ok((text, false)),
+        Err(conflict) => Ok((conflict, true)),
+    }
 }
 
 /// Save an existing text file only if it still matches the opened snapshot.
@@ -294,6 +337,19 @@ pub fn save_document_cancellable(
     text: &str,
     cancel: &crate::work::Cancellation,
 ) -> Result<()> {
+    save_encoded(path, expected, text, Encoding::Utf8, Encoding::Utf8, cancel)
+}
+
+pub fn save_encoded(
+    path: &Path,
+    expected: &str,
+    text: &str,
+    original_encoding: Encoding,
+    output_encoding: Encoding,
+    cancel: &crate::work::Cancellation,
+) -> Result<()> {
+    let expected = text_format::encode(expected, original_encoding)?;
+    let output = text_format::encode(text, output_encoding)?;
     let _guard = save_lock(cancel)?;
     ensure!(
         !text.contains('\0'),
@@ -312,22 +368,19 @@ pub fn save_document_cancellable(
     );
     replacement::single_link(&original)?;
     ensure!(
-        matches_disk(&target, identity, expected, cancel)?,
-        "File changed on disk. Save canceled to avoid overwriting external changes; your edits are still open."
+        matches_disk(&target, identity, &expected, cancel)?,
+        SaveConflict
     );
     let parent = target.parent().context("File has no parent folder")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .context("Cannot create a save file in this folder")?;
-    cancel.copy(
-        std::io::Cursor::new(text.as_bytes()),
-        temporary.as_file_mut(),
-    )?;
+    cancel.copy(std::io::Cursor::new(output), temporary.as_file_mut())?;
     replacement::copy_metadata(&original, temporary.as_file())?;
     drop(original);
     temporary.as_file().sync_all()?;
     ensure!(
-        path.canonicalize()? == target && matches_disk(&target, identity, expected, cancel)?,
-        "File changed while saving; your edits are still open."
+        path.canonicalize()? == target && matches_disk(&target, identity, &expected, cancel)?,
+        SaveConflict
     );
     cancel.check()?;
     replacement::publish(temporary, &target)
@@ -340,7 +393,7 @@ pub fn save_document_cancellable(
 fn matches_disk(
     path: &Path,
     identity: (u64, u64),
-    expected: &str,
+    expected: &[u8],
     cancel: &crate::work::Cancellation,
 ) -> Result<bool> {
     let mut file = File::open(path)?;
@@ -363,7 +416,7 @@ fn matches_disk(
                 && metadata.len() == initial.len()
                 && metadata.modified().ok() == initial.modified().ok());
         }
-        if expected.as_bytes().get(offset..offset + count) != Some(&buffer[..count]) {
+        if expected.get(offset..offset + count) != Some(&buffer[..count]) {
             return Ok(false);
         }
         offset += count;

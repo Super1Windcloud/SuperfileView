@@ -260,7 +260,7 @@ fn refresh_failure_notice(
             "Permission needed",
             "Check this file’s permissions, then try again.",
         ),
-        ReadFailureKind::Other => (
+        _ => (
             "Could not refresh this file",
             "Try refreshing again. If the problem continues, reopen the file.",
         ),

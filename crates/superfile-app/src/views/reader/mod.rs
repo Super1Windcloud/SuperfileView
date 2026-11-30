@@ -15,6 +15,7 @@ mod find;
 pub(crate) use find::{NextMatch, PreviousMatch};
 mod document;
 mod image_detail;
+mod inspect;
 mod json;
 mod json_format;
 mod lexical;
@@ -33,6 +34,8 @@ mod projection;
 mod refresh;
 pub(super) mod sharing;
 mod source;
+mod value_edit;
+pub(crate) use source::show_text_comparison;
 mod sqlite;
 pub(super) mod statistics;
 mod surface;
@@ -261,12 +264,59 @@ impl Reader {
                 shuffle,
             };
         }
+        let position = match &self.renderer {
+            Renderer::Surface(view) => view.reading_position(cx),
+            _ => self.source().and_then(|source| {
+                let editor = source.edit.editor().read(cx);
+                let offset = editor.scroll_offset();
+                let cursor = editor.cursor();
+                (self.document.encoding_override.is_some()
+                    || cursor != 0
+                    || offset.x != px(0.)
+                    || offset.y != px(0.))
+                .then_some(superfile_core::session::ReadingPosition::Text {
+                    encoding: self.document.encoding_override,
+                    cursor,
+                    horizontal: f32::from(offset.x).round() as i32,
+                    vertical: f32::from(offset.y).round() as i32,
+                })
+            }),
+        };
         SessionTab::File {
+            position,
             path: self.document.path.clone(),
             preview: !self.is_json() && self.mode() == superfile_core::ReaderMode::Preview,
         }
     }
 
+    pub(crate) fn restore_position(
+        &mut self,
+        position: &superfile_core::session::ReadingPosition,
+        cx: &mut App,
+    ) {
+        if let Renderer::Surface(view) = &self.renderer {
+            view.restore_position(position, cx);
+        } else if let superfile_core::session::ReadingPosition::Text {
+            cursor,
+            horizontal,
+            vertical,
+            encoding,
+        } = position
+            && let Some(source) = self.source()
+        {
+            let editor_entity = source.edit.editor().clone();
+            self.document.encoding_override = *encoding;
+            editor_entity.update(cx, |editor, cx| {
+                let offset = (*cursor).min(editor.text().len());
+                editor.set_selected_range(offset..offset, cx);
+                editor.set_scroll_offset(point(px(*horizontal as f32), px(*vertical as f32)), cx);
+            });
+        }
+    }
+
+    pub(crate) fn has_pending_input(&self) -> bool {
+        matches!(&self.renderer, Renderer::Surface(view) if view.operations().persistence.is_some_and(|write| write.has_pending_input()))
+    }
     pub fn is_persisting(&self) -> bool {
         matches!(&self.renderer, Renderer::Surface(view) if view.operations().persistence.is_some_and(|write| write.is_persisting()))
     }

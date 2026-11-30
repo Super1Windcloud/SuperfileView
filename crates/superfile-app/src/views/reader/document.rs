@@ -1,4 +1,5 @@
 //! Documents rendered with the same GPUI components on every desktop platform.
+mod office_editor;
 mod word;
 
 use crate::app::reader_jobs::{self, JobClass, Priority};
@@ -7,7 +8,7 @@ use gpui_kit::{
     component::{ActiveTheme, button::Button, h_flex, v_flex},
     *,
 };
-use std::path::PathBuf;
+use std::{cell::Cell, ops::Deref, path::PathBuf, rc::Rc};
 use superfile_services::{
     rich_documents::{self, PreparedDocument},
     work::Cancellation,
@@ -17,6 +18,12 @@ pub(super) struct DocumentReader {
     path: PathBuf,
     folder: bool,
     shuffle: bool,
+    office_locked: bool,
+    office_permission: Cancellation,
+    office_guard: Option<Rc<superfile_services::work::CancelOnDrop>>,
+    office_writing: Rc<Cell<bool>>,
+    office_pending_input: Rc<Cell<bool>>,
+    office_write: Option<Task<()>>,
     task: Option<Task<()>>,
     prepared: Option<PreparedDocument>,
     state: Option<Entity<TextViewState>>,
@@ -35,7 +42,14 @@ pub(super) struct DocumentReader {
 }
 impl DocumentReader {
     fn empty(path: PathBuf) -> Self {
+        let (permission, guard) = Cancellation::task();
         Self {
+            office_locked: false,
+            office_permission: permission,
+            office_guard: Some(Rc::new(guard)),
+            office_writing: Rc::new(Cell::new(false)),
+            office_pending_input: Rc::new(Cell::new(false)),
+            office_write: None,
             path,
             folder: false,
             shuffle: false,
@@ -109,6 +123,22 @@ impl DocumentReader {
             self.state = Some(state);
         }
     }
+    fn reload_office(&mut self, cx: &mut Context<Self>) {
+        self.task = None;
+        self.prepared = None;
+        self.word = None;
+        self.table = None;
+        self.database = None;
+        self.images_database = None;
+        self.pdf = None;
+        self.page_file = None;
+        self.state = None;
+        self.find = None;
+        self.error = None;
+        self.history.clear();
+        self.open(cx);
+        cx.notify();
+    }
     pub fn reload_html_file(&mut self, cx: &mut Context<Self>) {
         self.prepared = None;
         self.state = None;
@@ -122,7 +152,7 @@ impl DocumentReader {
         self.folder.then_some(self.shuffle)
     }
     pub fn can_find(&self) -> bool {
-        self.word.is_some() || (self.state.is_some() && (self.pdf.is_none() || self.reading_text))
+        self.word.is_some() || self.state.is_some() || self.pdf.is_some()
     }
     pub(super) fn hide(&mut self) {
         self.task = None;
@@ -245,6 +275,12 @@ impl DocumentReader {
         }));
     }
     pub(super) fn show_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pdf) = &self.pdf
+            && !self.reading_text
+        {
+            pdf.update(cx, |view, cx| view.show_find(window, cx));
+            return;
+        }
         if self.find.is_none() {
             let target = self
                 .word
@@ -373,6 +409,33 @@ impl DocumentReader {
 impl Render for DocumentReader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.render_content(window, cx);
+        let content =
+            if superfile_services::office_edit::supports(&self.path) && !self.office_locked {
+                v_flex()
+                    .size_full()
+                    .min_h_0()
+                    .child(
+                        h_flex().child(
+                            Button::new("edit-office-original")
+                                .label(superfile_services::locale::tr("Edit original document"))
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    if !view.office_locked {
+                                        office_editor::open(
+                                            view.path.clone(),
+                                            cx.entity().downgrade(),
+                                            view.office_pending_input.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                })),
+                        ),
+                    )
+                    .child(div().flex_1().min_h_0().w_full().child(content))
+                    .into_any_element()
+            } else {
+                content
+            };
         if matches!(self.prepared, Some(PreparedDocument::Text { .. }))
             && self
                 .path
@@ -440,7 +503,40 @@ impl Render for DocumentReader {
             .into_any_element()
     }
 }
-impl super::contract::ReaderView for super::surface::SurfaceEntity<DocumentReader> {
+pub(super) struct DocumentSurface {
+    view: Entity<DocumentReader>,
+    writing: Rc<Cell<bool>>,
+    pending_input: Rc<Cell<bool>>,
+}
+impl DocumentSurface {
+    pub(super) fn new(view: Entity<DocumentReader>, cx: &App) -> Self {
+        let writing = view.read(cx).office_writing.clone();
+        let pending_input = view.read(cx).office_pending_input.clone();
+        Self {
+            view,
+            writing,
+            pending_input,
+        }
+    }
+}
+impl Deref for DocumentSurface {
+    type Target = Entity<DocumentReader>;
+    fn deref(&self) -> &Self::Target {
+        &self.view
+    }
+}
+impl super::contract::ReaderPersistence for DocumentSurface {
+    fn has_pending_input(&self) -> bool {
+        self.pending_input.get()
+    }
+    fn is_persisting(&self) -> bool {
+        self.writing.get()
+    }
+    fn take_write(&self, cx: &mut App) -> Option<Task<()>> {
+        self.update(cx, |doc, _| doc.office_write.take())
+    }
+}
+impl super::contract::ReaderView for DocumentSurface {
     fn can_find(&self, cx: &App) -> bool {
         self.read(cx).can_find()
     }
@@ -451,7 +547,7 @@ impl super::contract::ReaderView for super::surface::SurfaceEntity<DocumentReade
         "document"
     }
     fn render(&mut self, _cx: &mut App) -> AnyElement {
-        self.0.clone().into_any_element()
+        self.view.clone().into_any_element()
     }
     fn set_active(&self, active: bool, cx: &mut App) {
         self.update(cx, |view, cx| view.set_active(active, cx));
@@ -459,13 +555,59 @@ impl super::contract::ReaderView for super::surface::SurfaceEntity<DocumentReade
     fn operations(&self) -> super::contract::ReaderOperations<'_> {
         super::contract::ReaderOperations {
             playback: Some(self),
+            persistence: Some(self),
             ..Default::default()
         }
     }
 }
-impl super::surface::ReaderSurface for super::surface::SurfaceEntity<DocumentReader> {
+impl super::surface::ReaderSurface for DocumentSurface {
+    fn edit_hint(&self, cx: &App) -> Option<&'static str> {
+        let view = self.read(cx);
+        (!view.office_locked && superfile_services::office_edit::supports(&view.path))
+            .then_some("Edit unprotected document fields")
+    }
+    fn set_write_locked(&self, locked: bool, cx: &mut App) {
+        self.update(cx, |doc, cx| {
+            if doc.office_locked == locked {
+                return;
+            }
+            doc.office_locked = locked;
+            doc.office_guard = None;
+            if !locked {
+                let (permission, guard) = Cancellation::task();
+                doc.office_permission = permission;
+                doc.office_guard = Some(Rc::new(guard));
+            }
+            cx.notify();
+        });
+    }
+    fn reading_position(&self, cx: &App) -> Option<superfile_core::session::ReadingPosition> {
+        self.read(cx)
+            .pdf
+            .as_ref()
+            .map(|pdf| pdf.read(cx).position())
+    }
+    fn restore_position(&self, position: &superfile_core::session::ReadingPosition, cx: &mut App) {
+        if let superfile_core::session::ReadingPosition::Pdf {
+            page,
+            fit_page,
+            follow_theme,
+        } = *position
+            && let Some(pdf) = self.read(cx).pdf.clone()
+        {
+            pdf.update(cx, |view, cx| {
+                view.restore_position(page, fit_page, follow_theme, cx)
+            });
+        }
+    }
     fn file_detail(&self, cx: &App) -> Option<String> {
         let view = self.read(cx);
+        if view.word.is_some() {
+            return Some(superfile_services::locale::tr("Document layout"));
+        }
+        if matches!(view.prepared, Some(PreparedDocument::Text { .. })) {
+            return Some(superfile_services::locale::tr("Extracted document text"));
+        }
         if let Some(pdf) = &view.pdf {
             let pages = pdf.read(cx).page_count();
             return (pages > 0).then(|| super::statistics::count_label("Pages", pages));
@@ -479,10 +621,10 @@ impl super::surface::ReaderSurface for super::surface::SurfaceEntity<DocumentRea
         None
     }
     fn can_zoom_text(&self, cx: &App) -> bool {
-        self.read(cx).can_find()
+        self.read(cx).pdf.is_none() && self.read(cx).can_find()
     }
 }
-impl super::contract::PlaybackState for super::surface::SurfaceEntity<DocumentReader> {
+impl super::contract::PlaybackState for DocumentSurface {
     fn playlist_shuffle(&self, cx: &App) -> Option<bool> {
         self.read(cx).playlist_shuffle()
     }

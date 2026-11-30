@@ -770,6 +770,7 @@ impl UnavailableReader {
                 Some("Check this file’s permissions, then try again."),
             ),
             ReadFailureKind::Other => ("Cannot open this file", None),
+            kind => (kind.label(), None),
         };
         let detail = self.reason.detail.clone();
         let path = self.path.display().to_string();
@@ -851,16 +852,22 @@ impl UnavailableReader {
                                 .child(tr(explanation)),
                         )
                     })
-                    .when(self.reason.kind == ReadFailureKind::Other, |view| {
-                        view.child(
-                            div()
-                                .min_w_0()
-                                .text_size(rems(0.8125))
-                                .whitespace_normal()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(detail),
-                        )
-                    })
+                    .when(
+                        !matches!(
+                            self.reason.kind,
+                            ReadFailureKind::NotFound | ReadFailureKind::PermissionDenied
+                        ),
+                        |view| {
+                            view.child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(rems(0.8125))
+                                    .whitespace_normal()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(detail),
+                            )
+                        },
+                    )
                     .child(
                         h_flex()
                             .w_full()

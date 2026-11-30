@@ -31,6 +31,62 @@ impl FullSource {
         Some(without_line_ending(&self.text[start..end]))
     }
 
+    pub fn row_at_offset(&self, offset: usize) -> usize {
+        self.offsets
+            .partition_point(|value| *value as usize <= offset)
+            .saturating_sub(1)
+            .min(self.row_count().saturating_sub(1))
+    }
+
+    pub fn row_offset(&self, row: usize) -> Option<usize> {
+        self.offsets.get(row).map(|offset| *offset as usize)
+    }
+    pub fn slice(&self, range: std::ops::Range<usize>) -> Option<&str> {
+        self.text.get(range)
+    }
+    #[cfg(test)]
+    pub fn rows_text(&self, first: usize, last: usize) -> Option<&str> {
+        let start = *self.offsets.get(first)? as usize;
+        let end = *self.offsets.get(last.checked_add(1)?)? as usize;
+        self.text.get(start..end)
+    }
+
+    /// Search the complete original text, including matches that span display runs.
+    pub fn find(
+        &self,
+        query: &str,
+        previous: Option<std::ops::Range<usize>>,
+        backwards: bool,
+    ) -> Option<std::ops::Range<usize>> {
+        if query.is_empty() {
+            return None;
+        }
+        let start = if backwards {
+            let end = previous.map_or(self.text.len(), |m| m.start);
+            self.text
+                .get(..end)?
+                .rfind(query)
+                .or_else(|| self.text.rfind(query))
+        } else {
+            let start = previous.map_or(0, |m| m.end);
+            self.text
+                .get(start..)?
+                .find(query)
+                .map(|i| start + i)
+                .or_else(|| self.text.find(query))
+        }?;
+        Some(start..start + query.len())
+    }
+
+    pub fn line_row(&self, line: usize) -> Option<usize> {
+        let offset = match line {
+            0 => return None,
+            1 => 0,
+            n => self.text.match_indices('\n').nth(n - 2)?.0 + 1,
+        };
+        Some(self.row_at_offset(offset))
+    }
+
     pub fn fingerprint(&self) -> String {
         format!(
             "full-source:{}:{:?}:{:?}",
@@ -75,6 +131,7 @@ pub(super) fn read_json(path: &Path, cancel: &Cancellation) -> Result<Option<Con
     let path = std::path::absolute(path)?;
     if meta.len() <= limits::TEXT_EDITABLE_BYTES && super::fits_text_editor(&text) {
         return Ok(Some(Content::File(Document {
+            format: Default::default(),
             kind: DocumentKind::from_path(&path),
             path,
             text,
@@ -169,6 +226,18 @@ mod tests {
         let Content::FullSource(source) = super::super::read_content(&path)? else {
             panic!("oversized JSON line should open in full source mode");
         };
+        assert_eq!(source.line_row(1), Some(0));
+        assert_eq!(source.line_row(3), Some(source.row_count() - 1));
+        assert_eq!(source.line_row(4), None);
+        let query = "aa中aa";
+        let first = source.find(query, None, false).unwrap();
+        let second = source.find(query, Some(first.clone()), false).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(source.find(query, Some(second), true), Some(first));
+        assert_eq!(
+            source.rows_text(0, source.row_count() - 1),
+            Some(text.as_str())
+        );
         assert_eq!(source.text, text);
         let rows = (0..source.row_count())
             .map(|row| source.row(row).unwrap())

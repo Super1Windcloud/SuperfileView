@@ -25,10 +25,15 @@ fn commands() -> Vec<Command> {
         (&OpenFolder, "Open folder"),
         (&AddFolder, "Add workspace folder"),
         (&SaveFile, "Save file"),
+        (&SaveFileAs, "Save As…"),
         (&Refresh, "Refresh"),
         (&CloseWindow, "Close current tab; close window when empty"),
         (&CloseWorkspace, "Close workspace window"),
         (&Quit, "Quit Superfile"),
+        (&FindInFiles, "Find in files"),
+        (&EditDocument, "Enable editing"),
+        (&CompareOpenFiles, "Compare open files…"),
+        (&InspectFile, "Inspect current file…"),
         (&SearchWorkspace, "Search workspace files"),
         (&ToggleSidebar, "Toggle sidebar"),
         (&TogglePreview, "Toggle preview / source"),
@@ -56,6 +61,7 @@ fn commands() -> Vec<Command> {
         (&explorer::Expand, "Expand folder in file tree"),
         (&explorer::Collapse, "Collapse folder in file tree"),
         (&explorer::OpenSelected, "Open selected file tree item"),
+        (&explorer::PreviewSelected, "Temporary preview"),
     ];
     commands
         .iter()

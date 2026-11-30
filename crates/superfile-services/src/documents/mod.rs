@@ -12,6 +12,10 @@ mod registry;
 pub enum ReadFailureKind {
     NotFound,
     PermissionDenied,
+    Encrypted,
+    Corrupt,
+    UnsupportedCodec,
+    OverBudget,
     Other,
 }
 
@@ -19,6 +23,20 @@ pub enum ReadFailureKind {
 pub struct ReadFailure {
     pub kind: ReadFailureKind,
     pub detail: String,
+}
+
+impl ReadFailureKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NotFound => "File not found",
+            Self::PermissionDenied => "Permission needed",
+            Self::Encrypted => "This document requires a password",
+            Self::Corrupt => "Invalid document structure",
+            Self::UnsupportedCodec => "Decoder unavailable",
+            Self::OverBudget => "Preview exceeds resource limits",
+            Self::Other => "Preview unavailable",
+        }
+    }
 }
 
 impl From<&anyhow::Error> for ReadFailure {
@@ -29,7 +47,28 @@ impl From<&anyhow::Error> for ReadFailure {
         {
             Some(std::io::ErrorKind::NotFound) => ReadFailureKind::NotFound,
             Some(std::io::ErrorKind::PermissionDenied) => ReadFailureKind::PermissionDenied,
-            _ => ReadFailureKind::Other,
+            _ if error.is::<crate::limits::PreviewBudgetExceeded>()
+                || error.is::<crate::resources::WorkingPressure>() =>
+            {
+                ReadFailureKind::OverBudget
+            }
+            _ => {
+                use zip::result::ZipError;
+                match error.downcast_ref::<ZipError>() {
+                    Some(
+                        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED)
+                        | ZipError::InvalidPassword,
+                    ) => ReadFailureKind::Encrypted,
+                    Some(ZipError::InvalidArchive(_)) => ReadFailureKind::Corrupt,
+                    Some(ZipError::CompressionMethodNotSupported(_)) => {
+                        ReadFailureKind::UnsupportedCodec
+                    }
+                    Some(ZipError::DecompressedSizeLimitExceeded { .. }) => {
+                        ReadFailureKind::OverBudget
+                    }
+                    _ => ReadFailureKind::Other,
+                }
+            }
         };
         Self {
             kind,
@@ -80,7 +119,12 @@ impl Content {
         use superfile_core::ContentSnapshot;
         match (self, snapshot) {
             (Self::OpenApi(source), snapshot) => source.matches_snapshot(snapshot),
-            (Self::File(d), ContentSnapshot::Text(text)) => d.text == text.as_ref(),
+            (Self::File(d), ContentSnapshot::Text(text)) => {
+                d.format == Default::default() && d.text == text.as_ref()
+            }
+            (Self::File(d), ContentSnapshot::Formatted(text, format)) => {
+                d.format == *format && d.text == text.as_ref()
+            }
             (Self::FullSource(d), ContentSnapshot::Fingerprint(value)) => &d.fingerprint() == value,
             (Self::Image(d), ContentSnapshot::Fingerprint(value)) => &d.fingerprint == value,
             (Self::Opml(d), ContentSnapshot::Fingerprint(value)) => &d.fingerprint == value,
@@ -98,6 +142,16 @@ pub fn read_session_tab(
 ) -> anyhow::Result<Content> {
     cancel.check()?;
     match tab {
+        superfile_core::session::SessionTab::File {
+            path,
+            position:
+                Some(superfile_core::session::ReadingPosition::Text {
+                    encoding: Some(encoding),
+                    ..
+                }),
+            ..
+        } => read_encoded(path, *encoding, cancel)
+            .or_else(|_| read_content_cancellable(path, cancel)),
         superfile_core::session::SessionTab::File { path, .. } => {
             read_content_cancellable(path, cancel)
         }
@@ -172,7 +226,10 @@ fn source_fallback(
             cancel.check()?;
             crate::paged::read_binary_page_cancellable(path, 0, cancel)
         })
-        .map(Content::Page)
+        .map(|mut page| {
+            page.fallback = Some(ReadFailure::from(&error));
+            Content::Page(page)
+        })
 }
 
 fn outline(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Result<Content> {
@@ -209,6 +266,8 @@ fn mind_map(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Result<C
                             ),
                         ],
                     );
+                    let mut page = page;
+                    page.fallback = Some(ReadFailure::from(&error));
                     Ok(Content::Page(page))
                 }
                 Err(_) => {
@@ -232,7 +291,16 @@ fn vector(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Result<Con
 
 fn text_or_bytes(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Result<Content> {
     let result = (|| {
-        if crate::json::source_dialect(path).is_some() {
+        let json = crate::json::source_dialect(path).is_some();
+        let meta = std::fs::metadata(path)?;
+        anyhow::ensure!(meta.is_file(), "Not a regular file");
+        if meta.len() <= crate::files::MAX_DOCUMENT_BYTES {
+            let document = crate::files::read_document_cancellable(path, cancel)?;
+            if fits_text_editor(&document.text) {
+                return Ok(Content::File(document));
+            }
+        }
+        if json {
             match full_source::read_json(path, cancel) {
                 Ok(Some(content)) => return Ok(content),
                 Ok(None) => {}
@@ -240,32 +308,7 @@ fn text_or_bytes(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Res
                 Err(error) => return Err(error),
             }
         }
-        let first = crate::paged::read_page_cancellable(path, 0, false, cancel)?;
-        if first.total > crate::files::MAX_DOCUMENT_BYTES
-            || first
-                .text
-                .lines()
-                .any(|line| line.len() > reader_limits::TEXT_LINE_BYTES)
-        {
-            Ok(Content::Page(first))
-        } else {
-            crate::files::read_document_cancellable(path, cancel)
-                .map(|d| {
-                    if !fits_text_editor(&d.text) {
-                        Content::Page(first)
-                    } else {
-                        Content::File(d)
-                    }
-                })
-                .or_else(|error| {
-                    if error.is::<reader_limits::PreviewBudgetExceeded>() {
-                        crate::paged::read_page_cancellable(path, 0, false, cancel)
-                            .map(Content::Page)
-                    } else {
-                        Err(error)
-                    }
-                })
-        }
+        crate::paged::read_page_cancellable(path, 0, false, cancel).map(Content::Page)
     })();
     // Unknown binary files use the same bounded, read-only byte pages as
     // hidden files. A filename prefix does not determine whether bytes are viewable.
@@ -277,7 +320,20 @@ fn text_or_bytes(path: &Path, cancel: &crate::work::Cancellation) -> anyhow::Res
     }
 }
 
-fn fits_text_editor(text: &str) -> bool {
+pub fn read_encoded(
+    path: &Path,
+    encoding: superfile_core::text_format::Encoding,
+    cancel: &crate::work::Cancellation,
+) -> anyhow::Result<Content> {
+    let document = crate::files::read_with_encoding(path, Some(encoding), cancel)?;
+    reader_limits::preview_budget(
+        fits_text_editor(&document.text),
+        "Document exceeds editor layout limits",
+    )?;
+    Ok(Content::File(document))
+}
+
+pub fn fits_text_editor(text: &str) -> bool {
     !text
         .lines()
         .any(|line| line.len() > reader_limits::TEXT_LINE_BYTES)
@@ -296,6 +352,7 @@ mod format_tests {
     fn saved_text_cannot_collide_with_preview_identity() {
         for text in ["native-preview", "sqlite-preview", "fingerprint"] {
             let content = Content::File(superfile_core::Document {
+                format: Default::default(),
                 path: "note.txt".into(),
                 kind: superfile_core::DocumentKind::Text,
                 text: text.into(),

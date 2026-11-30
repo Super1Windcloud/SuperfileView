@@ -41,7 +41,9 @@ impl Workspace {
                     let paths = view
                         .readers()
                         .filter(|reader| {
-                            reader.document.remote.is_some() && !reader.refresh_busy(cx)
+                            reader.document.remote.is_some()
+                                && !reader.is_dirty()
+                                && !reader.refresh_busy(cx)
                         })
                         .map(|reader| reader.document.path.clone())
                         .collect::<Vec<_>>();
@@ -59,6 +61,9 @@ impl Workspace {
                         .filter_map(|path| {
                             let reader =
                                 view.readers().find(|reader| reader.document.path == path)?;
+                            if reader.is_dirty() {
+                                return None;
+                            }
                             Some((
                                 path,
                                 reader.refresh_version(cx),
@@ -99,9 +104,10 @@ impl Workspace {
                                 return;
                             };
                             if view.loading
-                                || view.tabs[index]
-                                    .as_reader()
-                                    .is_none_or(|reader| reader.refresh_busy(cx))
+                                || view.is_saving()
+                                || view.tabs[index].as_reader().is_none_or(|reader| {
+                                    reader.is_dirty() || reader.refresh_busy(cx)
+                                })
                             {
                                 return;
                             }
@@ -124,13 +130,19 @@ impl Workspace {
                                     if let Some(current) = view.tabs[index].as_reader() {
                                         reader.inherit_view(current, cx);
                                     }
-                                    reader.set_remote(session.clone(), path, cx);
+                                    reader.set_remote(
+                                        session.clone(),
+                                        path,
+                                        view.editing_locked,
+                                        cx,
+                                    );
                                     reader.set_word_wrap(view.word_wrap, window, cx);
                                     if view.active != Some(index) {
                                         reader.deactivate(cx);
                                     }
                                     view.tabs[index] =
                                         crate::views::workspace::Tab::document(reader);
+                                    view.observe_autosave(window, cx);
                                     cx.notify();
                                 }
                                 Ok(None) => {}

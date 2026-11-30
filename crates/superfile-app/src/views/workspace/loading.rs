@@ -171,6 +171,7 @@ impl Workspace {
             .iter()
             .position(|tab| tab.as_reader().is_some_and(|r| r.document.path == path));
         if let Some(index) = index {
+            self.pin_preview(index, window, cx);
             self.select_workspace(self.recent_id.clone(), window, cx);
             self.activate_tab(index, window, cx);
             if let Some(reader) = self.tabs[index].as_reader() {
@@ -189,6 +190,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.preview_task = None;
+        self.preview_origin = None;
         self.empty_home = false;
         // All Finder file types share one queue. Extension-based routing here
         // would split ordinary text/images and native formats across windows.
@@ -348,7 +351,122 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn pin_preview(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(reader) = self.tabs.get_mut(index).and_then(super::Tab::as_reader_mut)
+            && reader.document.temporary
+        {
+            self.preview_origin = None;
+            reader.document.temporary = false;
+            reader.set_editing_locked(self.editing_locked, cx);
+            self.observe_autosave(window, cx);
+            self.record_history(cx);
+            cx.notify();
+        }
+    }
+
+    fn open_quick_preview(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_task = None;
+        let path = self
+            .remote
+            .as_ref()
+            .and_then(|session| session.remote_path(&path))
+            .unwrap_or(path);
+        if self.loading
+            || self.remote_disconnected
+            || self.editing_locked
+            || crate::app::updates::busy(cx)
+        {
+            return;
+        }
+        if self.preview_origin.is_none() {
+            self.preview_origin = Some(self.active_tab().map_or(
+                super::header::Target::Start,
+                super::header::Target::from_tab,
+            ));
+        }
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|t| t.as_reader().is_some_and(|r| r.document.path == path))
+        {
+            self.active = Some(index);
+            self.empty_home = false;
+            self.tab_scroll.scroll_to_item(index);
+            cx.notify();
+            return;
+        }
+        let (cancel, guard) = superfile_services::work::Cancellation::task();
+        let remote = self.remote.clone();
+        let transfer = remote.clone();
+        let target = path.clone();
+        let work = reader_jobs::run(
+            cx.background_executor().clone(),
+            JobClass::Document,
+            Priority::Interactive,
+            cancel,
+            move |cancel| {
+                let result = if let Some(transfer) = transfer {
+                    transfer.read_content(&target, cancel)
+                } else {
+                    read_content_cancellable(&target, cancel)
+                };
+                Ok(result.unwrap_or_else(|error| Content::Unavailable(target, (&error).into())))
+            },
+        );
+        self.preview_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let _guard = guard;
+            let content = work.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.preview_task = None;
+                let Ok(content) = content else { return };
+                let mut reader = Reader::from_restored_content(content, window, cx);
+                if let Some(remote) = remote {
+                    reader.set_remote(remote, path, true, cx);
+                }
+                // The temporary slot is never an autosave or session-restore target.
+                reader.document.temporary = true;
+                reader.set_editing_locked(true, cx);
+                reader.set_word_wrap(view.word_wrap, window, cx);
+                let index = view.tabs.iter().position(|tab| {
+                    tab.as_reader()
+                        .is_some_and(|r| r.document.temporary && !r.is_dirty())
+                });
+                let index = if let Some(index) = index {
+                    if let Some(previous) = view.tabs[index].as_reader() {
+                        previous.deactivate(cx);
+                    }
+                    view.tabs[index] = super::Tab::document(reader);
+                    index
+                } else {
+                    view.tabs.insert(0, super::Tab::document(reader));
+                    0
+                };
+                view.active = Some(index);
+                view.empty_home = false;
+                view.tab_scroll.scroll_to_item(index);
+                cx.notify();
+            });
+        }));
+    }
     pub(super) fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_origin = None;
+        self.preview_task = None;
+        let path = self
+            .remote
+            .as_ref()
+            .and_then(|session| session.remote_path(&path))
+            .unwrap_or(path);
+        if let Some(index) = self.tabs.iter().position(|t| {
+            t.as_reader()
+                .is_some_and(|r| r.document.temporary && r.document.path == path)
+        }) {
+            self.pin_preview(index, window, cx);
+        }
         if self.pending_open_path() == Some(path.as_path()) {
             return;
         }
@@ -494,6 +612,16 @@ impl Workspace {
                 |view, _, event, window, cx| match event {
                     ExplorerEvent::SelectionChanged => {
                         cx.notify();
+                    }
+                    ExplorerEvent::PreviewFile(path) => {
+                        view.open_quick_preview(path.clone(), window, cx)
+                    }
+                    ExplorerEvent::MovePreview(path) => {
+                        if view.preview_origin.is_some()
+                            || view.active_reader().is_some_and(|r| r.document.temporary)
+                        {
+                            view.open_quick_preview(path.clone(), window, cx);
+                        }
                     }
                     ExplorerEvent::OpenFile(path) => view.open_path(path.clone(), window, cx),
                     ExplorerEvent::NewFile(path) => {
@@ -652,7 +780,7 @@ impl Workspace {
             && let Some(reader) = self.tabs[i].as_reader_mut()
             && reader.document.path == path
         {
-            reader.reveal_anchor(&anchor, cx);
+            reader.reveal_anchor(&anchor, window, cx);
         }
         self.reveal_active_file(cx);
         self.observe_autosave(window, cx);
@@ -898,6 +1026,164 @@ mod incoming_file_tests {
 mod tests {
     use super::Workspace;
     use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    fn temporary_previews_reuse_one_locked_slot_and_pin_into_the_session(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = [
+            directory.path().join("a.txt"),
+            directory.path().join("b.txt"),
+        ];
+        for path in &paths {
+            std::fs::write(path, "preview").unwrap();
+        }
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::app::remote::init(Default::default(), cx));
+        let (handle, workspace) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Workspace::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        for path in &paths {
+            cx.update_window(handle, |_, window, cx| {
+                workspace.update(cx, |view, cx| {
+                    view.open_quick_preview(path.clone(), window, cx)
+                })
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let view = workspace.read(cx);
+                assert_eq!(view.tabs.len(), 1);
+                assert!(view.window_session(cx).unwrap().tabs.is_empty());
+                assert!(view.window_session(cx).unwrap().show_home);
+                let reader = view.active_reader().unwrap();
+                assert_eq!(&reader.document.path, path);
+                assert!(reader.document.edit.as_ref().unwrap().is_locked());
+            });
+        }
+        cx.update_window(handle, |_, window, cx| {
+            workspace.update(cx, |view, cx| {
+                view.open_path(paths[1].clone(), window, cx);
+                assert_eq!(view.tabs.len(), 1);
+                assert!(!view.active_reader().unwrap().document.temporary);
+                assert!(
+                    !view
+                        .active_reader()
+                        .unwrap()
+                        .document
+                        .edit
+                        .as_ref()
+                        .unwrap()
+                        .is_locked()
+                );
+                assert_eq!(view.window_session(cx).unwrap().tabs[0].path(), paths[1]);
+            })
+        })
+        .unwrap();
+        cx.update_window(handle, |_, w, cx| {
+            workspace.update(cx, |v, cx| v.open_quick_preview(paths[0].clone(), w, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let v = workspace.read(cx);
+            assert!(v.active_reader().unwrap().document.temporary);
+            let session = v.window_session(cx).unwrap();
+            assert_eq!(session.tabs.len(), 1);
+            assert_eq!(session.tabs[session.active.unwrap()].path(), paths[1]);
+            assert!(!session.show_home);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn explorer_click_arrows_escape_and_double_click_control_one_preview(cx: &mut TestAppContext) {
+        use gpui_kit::ElementId;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        let a = folder.join("a.txt");
+        let b = folder.join("b.txt");
+        for path in [&a, &b] {
+            std::fs::write(path, "text").unwrap();
+        }
+        let root = superfile_services::workspace::open_folder(dir.path()).unwrap();
+        let row = |path: &std::path::Path| {
+            ElementId::NamedChild(
+                std::sync::Arc::new(ElementId::Path(path.into())),
+                "entry".into(),
+            )
+        };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::remote::init(Default::default(), cx);
+            crate::views::explorer::Explorer::init(cx);
+            crate::app::file_policy::init(
+                superfile_services::preferences::FilePolicy {
+                    preview_on_click: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        let (handle, workspace) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Workspace::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, w, cx| {
+            workspace.update(cx, |v, cx| {
+                v.add_folder(root, w, cx);
+                cx.notify();
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click(row(&a), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            assert!(
+                workspace
+                    .read(cx)
+                    .active_reader()
+                    .unwrap()
+                    .document
+                    .temporary
+            );
+            w.press("down", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            assert_eq!(workspace.read(cx).active_reader().unwrap().document.path, b);
+            w.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            assert_eq!(workspace.read(cx).readers().count(), 0);
+            w.render_frame(cx);
+            w.click(row(&a), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.double_click(row(&a), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let v = workspace.read(cx);
+            assert_eq!(v.readers().count(), 1);
+            assert!(!v.active_reader().unwrap().document.temporary);
+        });
+    }
 
     #[gpui_kit::test]
     fn opening_retains_all_tabs_and_reuses_existing_readers(cx: &mut TestAppContext) {

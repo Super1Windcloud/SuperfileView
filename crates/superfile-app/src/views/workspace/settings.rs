@@ -12,10 +12,14 @@ use gpui_kit::{
     *,
 };
 use superfile_services::locale::tr;
-use superfile_services::preferences::{Appearance, FileIconTheme};
+use superfile_services::preferences::{Appearance, DefaultView, FileIconTheme, SaveMode};
 
 #[derive(Clone)]
 enum PreferenceChoice {
+    Save(SaveMode),
+    ReadOnly(bool),
+    PreviewClick(bool),
+    View(&'static str, DefaultView),
     Theme(Appearance),
     FileIcons(FileIconTheme),
     UiFontSize(i16),
@@ -53,6 +57,22 @@ fn preference_picker(
                 let choice = choice.clone();
                 menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
                     match &choice {
+                        PreferenceChoice::Save(mode) => {
+                            crate::app::file_policy::change(cx, |p| p.save_mode = *mode)
+                        }
+                        PreferenceChoice::ReadOnly(value) => {
+                            crate::app::file_policy::change(cx, |p| p.open_readonly = *value)
+                        }
+                        PreferenceChoice::PreviewClick(value) => {
+                            crate::app::file_policy::change(cx, |p| p.preview_on_click = *value)
+                        }
+                        PreferenceChoice::View(kind, mode) => {
+                            crate::app::file_policy::change(cx, |p| match *kind {
+                                "html" => p.html = *mode,
+                                "csv" => p.csv = *mode,
+                                _ => p.markdown = *mode,
+                            })
+                        }
                         PreferenceChoice::Theme(mode) => crate::app::set_appearance(*mode, cx),
                         PreferenceChoice::FileIcons(theme) => {
                             crate::app::file_icon_theme::select(theme.clone(), cx)
@@ -115,6 +135,75 @@ impl Workspace {
                 .collect(),
             cx,
         );
+        let policy = crate::app::file_policy::current(cx);
+        let save_options = [
+            (SaveMode::Manual, "Manual save"),
+            (SaveMode::After800ms, "After 800 ms"),
+            (SaveMode::After2s, "After 2 seconds"),
+            (SaveMode::After5s, "After 5 seconds"),
+        ];
+        let save = preference_picker(
+            "save-mode",
+            "Save changes",
+            tr(save_options
+                .iter()
+                .find(|(mode, _)| *mode == policy.save_mode)
+                .unwrap()
+                .1),
+            save_options
+                .into_iter()
+                .map(|(mode, label)| (PreferenceChoice::Save(mode), tr(label)))
+                .collect(),
+            cx,
+        );
+        let access = preference_picker(
+            "open-readonly",
+            "Default file access",
+            tr(if policy.open_readonly {
+                "Read-only"
+            } else {
+                "Editable"
+            }),
+            vec![
+                (PreferenceChoice::ReadOnly(false), tr("Editable")),
+                (PreferenceChoice::ReadOnly(true), tr("Read-only")),
+            ],
+            cx,
+        );
+        let click = preference_picker(
+            "preview-click",
+            "File tree click",
+            tr(if policy.preview_on_click {
+                "Temporary preview"
+            } else {
+                "Open tab"
+            }),
+            vec![
+                (PreferenceChoice::PreviewClick(false), tr("Open tab")),
+                (
+                    PreferenceChoice::PreviewClick(true),
+                    tr("Temporary preview"),
+                ),
+            ],
+            cx,
+        );
+        let default_view = |kind, label, mode| {
+            let options = [
+                (DefaultView::LastUsed, "Last used"),
+                (DefaultView::Preview, "Preview"),
+                (DefaultView::Source, "Source"),
+            ];
+            preference_picker(
+                kind,
+                label,
+                tr(options.iter().find(|(value, _)| *value == mode).unwrap().1),
+                options
+                    .into_iter()
+                    .map(|(value, text)| (PreferenceChoice::View(kind, value), tr(text)))
+                    .collect(),
+                cx,
+            )
+        };
         let theme = preference_picker(
             "settings-theme",
             "Theme",
@@ -336,6 +425,12 @@ impl Workspace {
                         .child(heading("Files").mt_3())
                         .child(
                             group()
+                                .child(row("Save changes", "", save)).child(divider())
+                                .child(row("Default file access", "", access)).child(divider())
+                                .child(row("File tree click", "", click)).child(divider())
+                                .child(row("Markdown view", "", default_view("markdown", "Markdown view", policy.markdown))).child(divider())
+                                .child(row("HTML view", "", default_view("html", "HTML view", policy.html))).child(divider())
+                                .child(row("CSV and TSV view", "", default_view("csv", "CSV and TSV view", policy.csv))).child(divider())
                                 .child(row(
                                     "Default File Types…",
                                     "View the default application for each registered file type.",
@@ -344,7 +439,7 @@ impl Workspace {
                                 .child(divider())
                                 .child(row(
                                     "SSH Connections",
-                                    "Browse remote files in a read-only workspace.",
+                                    "Browse remote files and enable editing for individual text files.",
                                     connections,
                                 )),
                         )

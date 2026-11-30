@@ -6,6 +6,7 @@ mod pages;
 use crate::{limits, work::Cancellation};
 use anyhow::{Context, Result, ensure};
 pub use images::cell_images_for_table;
+pub(crate) use pages::coordinate;
 pub use pages::render_page;
 use quick_xml::{Reader, events::Event};
 use rusqlite::{Connection, OptionalExtension, params};

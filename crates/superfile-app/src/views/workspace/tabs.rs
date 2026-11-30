@@ -62,6 +62,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.preview_origin = None;
+        self.preview_task = None;
         if let Some(tab) = self.tabs.get(index) {
             self.empty_home = false;
             if let Some(reader) = tab.as_reader() {
@@ -512,7 +514,10 @@ impl Workspace {
                         view.reorder_tab(&drag.target, &drop_target, after, cx);
                         cx.stop_propagation();
                     }))
-                    .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                        if event.click_count() == 2 {
+                            view.pin_preview(index, window, cx);
+                        }
                         view.activate_tab(index, window, cx);
                         if let Some(reader) = view.tabs[index].as_reader() {
                             reader.activate(cx);
@@ -528,7 +533,17 @@ impl Workspace {
                                     .build(window, cx)
                             })
                             .child(icon)
-                            .child(div().max_w(px(210.)).truncate().text_xs().child(label)),
+                            .child(
+                                div()
+                                    .max_w(px(210.))
+                                    .truncate()
+                                    .text_xs()
+                                    .when(
+                                        tab.as_reader().is_some_and(|r| r.document.temporary),
+                                        |s| s.italic(),
+                                    )
+                                    .child(label),
+                            ),
                     )
                     .child(
                         Button::new(("close-tab", index))
@@ -688,7 +703,11 @@ fn tab_hint(tab: &Tab) -> String {
             } else if let Some(remote) = &reader.document.remote {
                 format!(
                     "{} · {}\n{}",
-                    tr("Remote · Read-only"),
+                    if reader.document.remote_editing {
+                        tr("Remote · Manual save")
+                    } else {
+                        tr("Remote · Read-only")
+                    },
                     remote.connection.label(),
                     reader.document.path.display()
                 )

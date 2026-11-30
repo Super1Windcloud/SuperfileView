@@ -378,6 +378,7 @@ mod tests {
             std::fs::write(path, "saved file").unwrap();
         }
         let tab = |index: usize| SessionTab::File {
+            position: None,
             path: paths[index].clone(),
             preview: false,
         };

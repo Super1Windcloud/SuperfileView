@@ -7,6 +7,7 @@ impl Reader {
         let name = format!("{}-{number}", superfile_services::locale::tr("Untitled"));
         let mut reader = Self::new(
             Document {
+                format: Default::default(),
                 path: PathBuf::from("/__superfile_untitled__").join(&name),
                 kind: DocumentKind::Text,
                 text: String::new(),
@@ -37,6 +38,39 @@ impl Reader {
             source.minimap.update(cx, |map, cx| map.set_text(&text, cx));
         }
     }
+    pub(crate) fn sync_formatted_text(
+        &self,
+        input: String,
+        output: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> String {
+        let Some(output) = output else { return input };
+        if input != output
+            && let Some(editor) = self.editor()
+            && editor.read(cx).text() == input.as_str()
+        {
+            editor.update(cx, |editor, cx| {
+                editor.replace_all(output.clone(), window, cx)
+            });
+        }
+        output
+    }
+
+    pub fn apply_text_format(
+        &mut self,
+        format: superfile_core::text_format::TextFormat,
+        cx: &mut App,
+    ) {
+        self.document.text_format = format;
+        if let Some(editor) = self.editor() {
+            let tab = gpui_kit::component::input::TabSize {
+                tab_size: format.rules.tab_width.unwrap_or(2),
+                hard_tabs: format.rules.hard_tabs.unwrap_or(false),
+            };
+            editor.update(cx, |editor, cx| editor.set_tab_size(tab, cx));
+        }
+    }
     pub fn bind_saved_draft(
         &mut self,
         path: PathBuf,
@@ -48,6 +82,7 @@ impl Reader {
         let current = self.editor().unwrap().read(cx).value().to_string();
         let mut reader = Self::new(
             Document {
+                format: Default::default(),
                 kind: DocumentKind::from_path(&path),
                 path,
                 text: current,
@@ -56,7 +91,12 @@ impl Reader {
             cx,
         );
         std::mem::swap(&mut self.renderer, &mut reader.renderer);
-        if let Renderer::Source(source) = reader.renderer {
+        let old_source = match reader.renderer {
+            Renderer::Source(source) => Some(source),
+            Renderer::Markup(markup) => Some(markup.source),
+            _ => None,
+        };
+        if let Some(source) = old_source {
             match &mut self.renderer {
                 Renderer::Source(target) => *target = source,
                 Renderer::Markup(target) => target.source = source,
@@ -94,27 +134,49 @@ impl Reader {
             .as_ref()
             .map(|edit| edit.editor().clone())
     }
+    pub(crate) fn set_user_readonly(
+        &mut self,
+        readonly: bool,
+        workspace_locked: bool,
+        cx: &mut App,
+    ) {
+        self.document.user_readonly = readonly;
+        self.set_editing_locked(workspace_locked, cx);
+    }
     pub fn set_editing_locked(&mut self, locked: bool, cx: &mut App) {
+        let locked = locked
+            || self.document.temporary
+            || self.document.user_readonly
+            || (self.document.remote.is_some()
+                && (!self.document.remote_editing
+                    || self.source().is_none()
+                    || self.document.snapshot.saved_text().is_none()));
         if let Some(edit) = &self.document.edit {
-            edit.set_locked(locked || self.document.remote.is_some(), cx);
+            edit.set_locked(locked, cx);
+        }
+        if let Renderer::Surface(view) = &self.renderer {
+            view.set_write_locked(locked || self.document.remote.is_some(), cx);
         }
     }
     pub(crate) fn set_remote(
         &mut self,
         session: superfile_services::remote::Session,
         path: std::path::PathBuf,
+        workspace_locked: bool,
         cx: &mut App,
     ) {
         self.document.remote_version = session.loaded_version(&path);
         self.document.path = path;
         self.document.remote = Some(session);
-        self.set_editing_locked(true, cx);
+        self.set_user_readonly(!self.document.remote_editing, workspace_locked, cx);
     }
     pub fn is_dirty(&self) -> bool {
-        self.document
-            .edit
-            .as_ref()
-            .is_some_and(|edit| edit.is_dirty())
+        self.has_pending_input()
+            || self
+                .document
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.is_dirty())
     }
     pub fn page_save_request(&self, cx: &mut App) -> Option<superfile_services::paged::PageEdit> {
         if let Renderer::Paged { view, .. } = &self.renderer {
@@ -151,8 +213,10 @@ impl Reader {
         }
     }
     pub fn mark_saved(&mut self, text: String, cx: &App) {
-        self.document
-            .mark_saved(ContentSnapshot::Text(text.clone().into()));
+        self.document.mark_saved(ContentSnapshot::Formatted(
+            text.clone().into(),
+            self.document.text_format,
+        ));
         if let Some(edit) = &self.document.edit {
             edit.mark_saved(text, cx);
         }
@@ -298,6 +362,7 @@ mod editing_tests {
             let (handle, view) = open(cx, |window, cx| {
                 let mut reader = Reader::new(
                     Document {
+                        format: Default::default(),
                         path: std::env::temp_dir().join(name),
                         kind,
                         text: "Sample text\n".into(),
@@ -323,6 +388,7 @@ mod editing_tests {
         let (handle, view) = open(cx, |window, cx| {
             let mut reader = Reader::new(
                 Document {
+                    format: Default::default(),
                     path: std::env::temp_dir().join("test-note.md"),
                     kind: DocumentKind::Markdown,
                     text: "# Original\n".into(),
@@ -403,6 +469,7 @@ mod editing_tests {
         let (handle, view) = open(cx, |window, cx| {
             Reader::new(
                 Document {
+                    format: Default::default(),
                     path: csv_path.clone(),
                     kind: DocumentKind::Text,
                     text: "name,image\nrow1,shot.png\n".into(),
@@ -468,6 +535,7 @@ mod editing_tests {
             let (_, view) = open(cx, |window, cx| {
                 Reader::new(
                     Document {
+                        format: Default::default(),
                         kind: DocumentKind::from_path(&path),
                         path: path.clone(),
                         text: sample.into(),
@@ -500,6 +568,7 @@ mod editing_tests {
             let (_, view) = open(cx, |window, cx| {
                 Reader::new(
                     Document {
+                        format: Default::default(),
                         kind: DocumentKind::from_path(&path),
                         path: path.clone(),
                         text: original.into(),
@@ -525,6 +594,7 @@ mod editing_tests {
         let (handle, view) = open(cx, |window, cx| {
             Reader::new(
                 Document {
+                    format: Default::default(),
                     kind: DocumentKind::from_path(&path),
                     path,
                     text: r#"{"z":1.00,"a":2}"#.into(),

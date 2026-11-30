@@ -211,11 +211,43 @@ impl FileStatistics {
             .and_then(|v| v.table_detail(cx))
             .or_else(|| match &reader.renderer {
                 Renderer::Surface(view) => view.file_detail(cx),
-                Renderer::Paged { view, .. } if view.read(cx).source_editor.is_none() => {
-                    view.read(cx).byte_range_label()
+                Renderer::Paged { view, .. } => {
+                    let page = view.read(cx);
+                    Some(
+                        [Some(page.mode_detail()), page.byte_range_label()]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    )
                 }
                 _ => None,
             });
+        let detail = if reader.document.snapshot.saved_text().is_some() && reader.editor().is_some()
+        {
+            let format = reader.document.text_format;
+            let mut parts = vec![format.encoding.label().to_string()];
+            if let Some(ending) = format.original_eol {
+                parts.push(ending.label().into());
+            } else if format.mixed_eol {
+                parts.push(superfile_services::locale::tr("Mixed line endings"));
+            }
+            parts.extend(detail);
+            Some(parts.join(" · "))
+        } else {
+            detail
+        };
+        let detail = if document.user_readonly || document.temporary {
+            Some(
+                [Some(tr("Read-only")), detail]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            )
+        } else {
+            detail
+        };
         let format = format_label(reader, cx);
         if self.detail != detail || self.format != format {
             self.detail = detail;

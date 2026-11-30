@@ -71,6 +71,7 @@ impl PageSource {
 }
 
 pub struct TextPage {
+    pub fallback: Option<crate::documents::ReadFailure>,
     pub source: PageSource,
     pub owner: Option<crate::work::CancelOnDrop>,
     pub more: bool,
@@ -380,6 +381,7 @@ fn read_source_with_pool(
         (text.capacity() + rows.capacity() * std::mem::size_of::<std::ops::Range<usize>>()) as u64,
     );
     Ok(TextPage {
+        fallback: None,
         memory: Some(memory),
         rows,
         widest_row,

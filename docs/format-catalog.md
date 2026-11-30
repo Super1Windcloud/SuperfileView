@@ -2,7 +2,7 @@
 
 **English** · [简体中文](format-catalog.zh-CN.md)
 
-Generated from `assets/format-catalog.json`. Declarations cover candidate routing, text projections, highlighting, associations and icons; they do not guarantee valid content or available system codecs. Editing requires successful UTF-8 text/editable-page routing; preview support does not grant editing rights. Unknown UTF-8 files retain the ordinary text path.
+Generated from `assets/format-catalog.json`. Declarations cover candidate routing, text projections, highlighting, associations and icons; they do not guarantee valid content or available system codecs. Text, Office fields and SQLite cells have separate write paths. Editing depends on content, origin, access mode and reader limits. Unknown UTF-8 files retain the ordinary text path.
 
 Run `python3 scripts/generate-format-catalog.py --write` to update generated files and `--check` to verify consistency. Content probes and parser rules remain in services. Routes below follow registration order; a failed probe continues to later candidates. Binary plist requires its header; native preview requires an actual file/package and `.key` additionally requires ZIP/package recognition. Executable and SQLite header probes can recognize unlisted suffixes.
 

@@ -5,6 +5,7 @@ use std::{path::PathBuf, time::SystemTime};
 
 pub enum RefreshRequest {
     Reload(PathBuf),
+    Encoded(PathBuf, superfile_core::text_format::Encoding),
     Page(PageRefresh),
     Sqlite {
         path: PathBuf,
@@ -27,7 +28,9 @@ impl RefreshRequest {
             // SQLite has a cheap family stamp covering main/WAL/journal files.
             Self::Sqlite { .. } => true,
             Self::Page(page) => changes.affects_file(&page.source.original),
-            Self::Reload(path) | Self::NativeImage { path, .. } => changes.affects_file(path),
+            Self::Encoded(path, _) | Self::Reload(path) | Self::NativeImage { path, .. } => {
+                changes.affects_file(path)
+            }
         };
         if !affected {
             return Ok(None);
@@ -48,6 +51,9 @@ impl RefreshRequest {
                     return Ok(None);
                 }
                 path
+            }
+            Self::Encoded(path, encoding) => {
+                return super::read_encoded(&path, encoding, cancel).map(Some);
             }
             Self::Reload(path) => path,
         };

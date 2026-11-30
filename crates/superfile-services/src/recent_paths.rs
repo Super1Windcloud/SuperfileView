@@ -200,6 +200,7 @@ mod tests {
                 vec![
                     WorkspaceSession {
                         tabs: vec![SessionTab::File {
+                            position: None,
                             path: file.clone(),
                             preview: true,
                         }],
@@ -208,6 +209,7 @@ mod tests {
                     WorkspaceSession {
                         workspace_id: Some(remote_id.into()),
                         tabs: vec![SessionTab::File {
+                            position: None,
                             path: directory.path().join("remote-file"),
                             preview: true,
                         }],

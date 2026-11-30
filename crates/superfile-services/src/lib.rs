@@ -29,6 +29,7 @@ pub mod markup_highlights;
 pub mod markup_images;
 mod matroska;
 pub mod media;
+pub mod office_edit;
 pub mod paged;
 pub mod pdf;
 pub mod platform;
@@ -57,6 +58,7 @@ pub mod vector_formats;
 pub mod watch;
 pub mod work;
 pub mod workspace;
+pub mod workspace_search;
 pub mod xmind;
 mod xml;
 

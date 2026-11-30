@@ -11,7 +11,23 @@ use std::{
 pub fn supports(path: &Path) -> bool {
     superfile_core::formats::FormatSet::Sqlite.matches(path)
 }
+// Closing a raw descriptor on POSIX can release this process's SQLite locks for that
+// inode. Serialize snapshot reads with original-database writes, including hard links.
+fn source_access(id: (u64, u64)) -> std::sync::MutexGuard<'static, ()> {
+    static LOCKS: [std::sync::Mutex<()>; 64] = [const { std::sync::Mutex::new(()) }; 64];
+    let index = (id.0 ^ id.1) as usize % LOCKS.len();
+    LOCKS[index]
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
 pub fn has_header(path: &Path) -> bool {
+    let Ok(id) = crate::platform::path_identity(path) else {
+        return false;
+    };
+    let _access = source_access(id);
+    has_header_unlocked(path)
+}
+fn has_header_unlocked(path: &Path) -> bool {
     let mut header = [0; 16];
     fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut header))
@@ -110,8 +126,9 @@ pub fn prepare_cancellable(path: &Path, cancel: &crate::work::Cancellation) -> R
             _directory: None,
         });
     }
+    let _access = source_access(crate::platform::path_identity(&main)?);
     ensure!(
-        has_header(&main),
+        has_header_unlocked(&main),
         "Not a standard SQLite database (encrypted databases require a compatible reader)"
     );
     let files = [

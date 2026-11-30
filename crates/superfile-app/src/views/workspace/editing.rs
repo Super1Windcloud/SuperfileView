@@ -76,7 +76,9 @@ impl Workspace {
     }
     pub(crate) fn open_document_paths(&self) -> Vec<std::path::PathBuf> {
         self.readers()
-            .filter(|reader| reader.document.draft_directory.is_none())
+            .filter(|reader| {
+                reader.document.remote.is_none() && reader.document.draft_directory.is_none()
+            })
             .map(|reader| reader.document.path.clone())
             .collect()
     }
@@ -114,6 +116,10 @@ impl Workspace {
                 .is_some_and(|editor| editor.entity_id() == id)
         }) && let (Some(key), Some(editor)) = (&reader.document.recovery_key, reader.editor())
         {
+            if !reader.is_dirty() {
+                crate::app::recovery::remove(key, cx);
+                return;
+            }
             crate::app::recovery::checkpoint(
                 superfile_services::drafts::Draft {
                     id: key.clone(),
@@ -132,6 +138,13 @@ impl Workspace {
                         .document
                         .draft_directory
                         .clone()
+                        .or_else(|| {
+                            reader
+                                .document
+                                .remote
+                                .as_ref()
+                                .and_then(|_| superfile_services::platform::home().ok())
+                        })
                         .or_else(|| reader.document.path.parent().map(ToOwned::to_owned))
                         .unwrap_or_default(),
                     text: editor.read(cx).value().to_string(),
@@ -140,7 +153,7 @@ impl Workspace {
             );
         }
     }
-    fn finish_recovery(&mut self, id: EntityId, cx: &App) {
+    pub(super) fn finish_recovery(&mut self, id: EntityId, cx: &App) {
         if let Some(reader) = self.readers_mut().find(|reader| {
             reader
                 .editor()
@@ -154,10 +167,9 @@ impl Workspace {
     }
 
     pub(super) fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .active_reader()
-            .is_some_and(|reader| reader.document.remote.is_some())
-        {
+        if self.active_reader().is_some_and(|reader| {
+            reader.document.remote.is_some() && !reader.document.remote_editing
+        }) {
             return;
         }
         if let Some(reader) = self.active_reader() {
@@ -176,11 +188,9 @@ impl Workspace {
     }
 
     pub(super) fn observe_autosave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if superfile_services::remote::is_remote_id(&self.recent_id) {
-            return;
-        }
         let keys = self
             .readers()
+            .filter(|reader| !reader.document.temporary)
             .filter_map(|reader| {
                 Some((
                     reader.editor()?.entity_id(),
@@ -196,6 +206,7 @@ impl Workspace {
         self.recovery_keys = keys;
         let editors = self
             .readers()
+            .filter(|reader| !reader.document.temporary)
             .filter_map(|r| r.editor())
             .collect::<Vec<_>>();
         self.telemetry_edited
@@ -232,19 +243,32 @@ impl Workspace {
                             }
                             view.checkpoint_editor(id, cx);
                             if view.readers().any(|reader| {
-                                reader.document.draft_directory.is_some()
+                                (reader.document.remote.is_some()
+                                    || reader.document.draft_directory.is_some()
+                                    || reader.document.merge_pending)
                                     && reader
                                         .editor()
                                         .is_some_and(|editor| editor.entity_id() == id)
                             }) {
                                 return;
                             }
+                            let Some(delay) =
+                                crate::app::file_policy::current(cx).save_mode.delay()
+                            else {
+                                return;
+                            };
+                            let revision = crate::app::file_policy::save_revision(cx);
                             let task = cx.spawn_in(window, async move |view, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(800))
-                                    .await;
+                                cx.background_executor().timer(delay).await;
                                 let _ = view.update_in(cx, |view, window, cx| {
-                                    view.save_editor(id, window, cx);
+                                    if crate::app::file_policy::save_revision(cx) == revision
+                                        && !view.readers().any(|r| {
+                                            r.document.merge_pending
+                                                && r.editor().is_some_and(|e| e.entity_id() == id)
+                                        })
+                                    {
+                                        view.save_editor(id, window, cx);
+                                    }
                                 });
                             });
                             if let Some((_, pending)) = view.autosave.get_mut(&id) {
@@ -272,14 +296,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.write_editor(id, None, window, cx)
+    }
+
+    pub(super) fn write_editor(
+        &mut self,
+        id: EntityId,
+        encoding: Option<superfile_core::text_format::Encoding>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.editing_locked || self.saving.is_some() {
-            if !self.save_queue.contains(&id) {
+            if encoding.is_none() && !self.save_queue.contains(&id) {
                 self.save_queue.push_back(id);
             }
             return;
         }
         let Some(reader) = self.readers().find(|r| {
-            (r.is_dirty() || r.document.draft_directory.is_some())
+            (r.is_dirty() || r.document.draft_directory.is_some() || encoding.is_some())
                 && r.editor().is_some_and(|e| e.entity_id() == id)
         }) else {
             return;
@@ -290,7 +324,20 @@ impl Workspace {
         }
         let editor = reader.editor().unwrap();
         let path = reader.document.path.clone();
+        let remote = reader.document.remote.clone();
+        if reader.document.temporary
+            || reader.document.user_readonly
+            || (remote.is_some() && !reader.document.remote_editing)
+        {
+            return;
+        }
+        let remote_version = reader.document.remote_version.clone();
         let expected = reader.document.snapshot.saved_text();
+        let format = reader.document.text_format;
+        let output_encoding = encoding
+            .or(reader.document.encoding_override)
+            .or(format.rules.encoding)
+            .unwrap_or(format.encoding);
         let page = reader.page_save_request(cx);
         let text = editor.read(cx).value().to_string();
         self.saving = Some(id);
@@ -303,13 +350,43 @@ impl Workspace {
             let _scope = superfile_services::diagnostics::FileScope::enter(&path, "save");
             log::info!("save begin file={}", path.display());
             let started = std::time::Instant::now();
+            let mut saved = None;
+            let mut published_version = None;
             let result = if let Some(page) = page {
                 superfile_services::paged::save_page_cancellable(&page, &text, &cancel).map(Some)
             } else if let Some(expected) = expected {
-                superfile_services::files::save_document_cancellable(
-                    &path, &expected, &text, &cancel,
-                )
-                .map(|()| None)
+                let output = superfile_services::files::text_format::prepare_text(&text, format);
+                let result = if let Some(remote) = remote {
+                    (|| -> anyhow::Result<()> {
+                        let version = remote_version
+                            .as_ref()
+                            .ok_or_else(|| anyhow::anyhow!("Remote file has no opened version"))?;
+                        let previous = superfile_services::files::text_format::encode(
+                            &expected,
+                            format.encoding,
+                        )?;
+                        let next = superfile_services::files::text_format::encode(
+                            &output,
+                            output_encoding,
+                        )?;
+                        published_version =
+                            Some(remote.save_text(&path, version, &previous, &next, &cancel)?);
+                        Ok(())
+                    })()
+                } else {
+                    superfile_services::files::save_encoded(
+                        &path,
+                        &expected,
+                        &output,
+                        format.encoding,
+                        output_encoding,
+                        &cancel,
+                    )
+                };
+                if output != text {
+                    saved = Some(output);
+                }
+                result.map(|()| None)
             } else {
                 Err(anyhow::anyhow!(
                     "Editable document has no saved text snapshot"
@@ -320,10 +397,10 @@ impl Workspace {
                 Ok(_) => log::info!("save complete file={}", path.display()),
                 Err(error) => log::error!("save failed file={} error={error:#}", path.display()),
             }
-            (text, result)
+            (text, saved, published_version, result)
         });
         self.save_task = Some(cx.spawn_in(window, async move |view, cx| {
-            let (text, result) = work.await;
+            let (text, saved, published_version, result) = work.await;
             let _ = view.update_in(cx, |v, window, cx| {
                 let cancelled = v.save_cancel.take().is_none();
                 v.saving = None;
@@ -336,13 +413,19 @@ impl Workspace {
                             if let Some(page) = page {
                                 reader.page_saved(text, page, cx);
                             } else {
-                                reader.mark_saved(text, cx);
+                                let saved = reader.sync_formatted_text(text, saved, window, cx);
+                                if let Some(version) = published_version { reader.document.remote_version = Some(version); }
+                                reader.document.merge_pending = false;
+                                reader.document.text_format.encoding = output_encoding;
+                                reader.document.text_format.detect_lines(&saved);
+                                reader.document.encoding_override = encoding.or(reader.document.encoding_override);
+                                reader.mark_saved(saved, cx);
                             }
                         }
                         v.finish_recovery(id, cx);
                         v.observe_autosave(window, cx);
-                        if v.readers().any(|reader| {
-                            reader.is_dirty()
+                        if crate::app::file_policy::current(cx).save_mode.delay().is_some() && v.readers().any(|reader| {
+                            reader.document.remote.is_none() && reader.is_dirty()
                                 && reader
                                     .editor()
                                     .is_some_and(|editor| editor.entity_id() == id)
@@ -350,7 +433,7 @@ impl Workspace {
                         {
                             v.save_queue.push_back(id);
                         }
-                        v.refresh(window, cx);
+                        if !superfile_services::remote::is_remote_id(&v.recent_id) {v.refresh(window, cx);}
                     }
                     Err(error) => {
                         v.cancel_close_request(cx);
@@ -361,7 +444,12 @@ impl Workspace {
                             reader.finish_page_save();
                         }
                         if !cancelled {
-                            v.error = Some(format!("Save failed: {error:#}").into());
+                            let hint = if superfile_services::remote::is_remote_id(&v.recent_id) {
+                                superfile_services::locale::tr("Use Save a Copy to keep your remote edits locally.")
+                            } else if error.is::<superfile_services::files::SaveConflict>() {
+                                superfile_services::locale::tr("Use Save As or compare with the disk version in Text file actions.")
+                            } else { String::new() };
+                            v.error = Some(format!("{}: {error:#} {hint}", superfile_services::locale::tr("Save failed")).into());
                         }
                     }
                 }
@@ -373,7 +461,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn save_draft(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_draft(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if self.picking || crate::app::updates::busy(cx) {
             self.cancel_close_request(cx);
             return;
@@ -385,14 +473,31 @@ impl Workspace {
         }) else {
             return;
         };
-        let directory = reader.document.draft_directory.clone().unwrap();
-        let name = if std::path::Path::new(reader.title.as_ref())
-            .extension()
-            .is_some()
-        {
-            reader.title.to_string()
+        let directory = reader
+            .document
+            .draft_directory
+            .clone()
+            .or_else(|| reader.document.path.parent().map(ToOwned::to_owned))
+            .unwrap_or_default();
+        let format = reader.document.text_format;
+        let local_open = self.open_document_paths();
+        let title = if reader.document.draft_directory.is_none() {
+            reader
+                .document
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
         } else {
-            format!("{}.txt", reader.title)
+            reader.title.to_string()
+        };
+        let name = if reader.document.draft_directory.is_none()
+            || std::path::Path::new(&title).extension().is_some()
+        {
+            title
+        } else {
+            format!("{title}.txt")
         };
         superfile_services::telemetry::track("save_dialog_opened", []);
         let selection = cx.prompt_for_new_path(&directory, Some(&name));
@@ -422,7 +527,8 @@ impl Workspace {
                             }
                             break None;
                         }
-                        let open = cx.update(|_, cx| crate::app::open_document_paths(cx)).unwrap_or_default();
+                        let mut open = cx.update(|_, cx| crate::app::open_document_paths(cx)).unwrap_or_default();
+                        open.extend(local_open.iter().cloned());
                         let preparation = cancel.clone();
                         let destination = cx.background_executor().spawn(async move {
                             let result = superfile_services::files::prepare_draft_destination(&path, &open, &preparation);
@@ -438,10 +544,14 @@ impl Workspace {
                         if let Some(text) = text {
                             let result = cx.background_executor().spawn(async move {
                                 let started = std::time::Instant::now();
-                                let result = superfile_services::files::save_new_document(&destination, &text, &cancel);
+                                let mut format = superfile_services::files::destination_format(&destination, format);
+                                format.encoding = format.rules.encoding.unwrap_or(format.encoding);
+                                let saved = superfile_services::files::text_format::prepare_text(&text, format);
+                                format.detect_lines(&saved);
+                                let result = superfile_services::files::save_new_encoded(&destination, &saved, format.encoding, &cancel);
                                 superfile_services::telemetry::result("draft_save", None, started, &result);
                                 let path = result?;
-                                Ok::<_, anyhow::Error>((path, text))
+                                Ok::<_, anyhow::Error>((path, text, saved, format))
                             }).await;
                             break Some(result);
                         }
@@ -456,16 +566,20 @@ impl Workspace {
                 view.saving = None;
                 view.save_cancel = None;
                 match result {
-                    Some(Ok((path, text))) => {
+                    Some(Ok((path, text, saved, format))) => {
                         let word_wrap = view.word_wrap;
-                        let saved = view.readers_mut().find(|reader| {
+                        let target = view.readers_mut().find(|reader| {
                             reader
                                 .editor()
                                 .is_some_and(|editor| editor.entity_id() == id)
                         });
-                        if let Some(reader) = saved {
+                        if let Some(reader) = target {
                             let old = super::header::Target::from_reader(reader);
+                            let text = reader.sync_formatted_text(text, Some(saved), window, cx);
+                            reader.document.text_format = format;
+                            reader.document.encoding_override = match format.encoding {superfile_core::text_format::Encoding::Gbk | superfile_core::text_format::Encoding::Latin1 | superfile_core::text_format::Encoding::Utf16LePlain | superfile_core::text_format::Encoding::Utf16BePlain => Some(format.encoding), _ => None};
                             reader.bind_saved_draft(path, text, window, cx);
+                            reader.apply_text_format(format, cx);
                             reader.set_word_wrap(word_wrap, window, cx);
                             let new = super::header::Target::from_reader(reader);
                             if let Some(CloseRequest {
@@ -490,7 +604,8 @@ impl Workspace {
                         }
                         view.finish_recovery(id, cx);
                         view.observe_autosave(window, cx);
-                        if view.readers().any(|reader| reader.is_dirty() && reader.editor().is_some_and(|editor| editor.entity_id() == id))
+                        if crate::app::file_policy::current(cx).save_mode.delay().is_some()
+                            && view.readers().any(|reader| reader.is_dirty() && reader.editor().is_some_and(|editor| editor.entity_id() == id))
                             && !view.save_queue.contains(&id) { view.save_queue.push_back(id); }
                         view.error = None;
                         if view.root.is_none() {
@@ -528,16 +643,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_saving()
+        let pending_input = self.readers().any(|reader| reader.has_pending_input());
+        if pending_input
+            || self.is_saving()
             || matches!(action, DiscardAction::Quit)
                 && crate::app::any_other_saving(cx.entity_id(), cx)
         {
-            self.error = Some(
+            self.error = Some(if pending_input {
+                superfile_services::locale::tr(
+                    "Save or cancel the document field edit before closing.",
+                )
+                .into()
+            } else {
                 "A file operation is in progress. Please wait before closing or changing folders."
-                    .into(),
-            );
+                    .into()
+            });
             if matches!(action, DiscardAction::Quit) {
                 cx.defer(crate::app::cancel_quit);
+            } else if matches!(action, DiscardAction::CloseWindow) {
+                self.cancel_close_request(cx);
             }
             cx.notify();
             return;
@@ -726,6 +850,64 @@ mod tests {
         AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
         test::TestWindowExt,
     };
+
+    #[gpui_kit::test]
+    fn readonly_open_requires_explicit_edit_and_manual_save(cx: &mut TestAppContext) {
+        use superfile_services::preferences::{DefaultView, FilePolicy, SaveMode};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("manual.md");
+        std::fs::write(&path, "- [ ] task\n").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::remote::init(Default::default(), cx);
+            crate::app::file_policy::init(
+                FilePolicy {
+                    save_mode: SaveMode::Manual,
+                    open_readonly: true,
+                    markdown: DefaultView::Source,
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        let (handle, work) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| Workspace::new(Some(path.clone()), w, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let editor = cx.update(|cx| {
+            let reader = work.read(cx).active_reader().unwrap();
+            assert_eq!(reader.mode(), superfile_core::ReaderMode::Source);
+            let editor = reader.editor().unwrap();
+            assert!(!editor.read(cx).context_menu_capabilities().is_editable());
+            editor
+        });
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.dispatch_action(Box::new(crate::app::actions::EditDocument), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            assert!(editor.read(cx).context_menu_capabilities().is_editable());
+            editor.update(cx, |s, cx| s.replace_all("- [x] task\n", w, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        cx.run_until_parked();
+        assert!(cx.update(|cx| work.read(cx).has_unsaved()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "- [ ] task\n");
+        cx.update_window(handle, |_, w, cx| {
+            work.update(cx, |ws, cx| ws.save_active(w, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "- [x] task\n");
+    }
 
     #[gpui_kit::test]
     fn editing_save_refresh_and_close_keep_the_draft_safe(cx: &mut TestAppContext) {

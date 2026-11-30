@@ -174,7 +174,7 @@ impl super::Workspace {
                 "markdown_task_toggled",
                 [("completed", superfile_services::telemetry::flag(checked))],
             );
-            self.save_editor(editor, window, cx);
+            // The editor change subscription journals and schedules this edit.
         }
         cx.notify();
     }

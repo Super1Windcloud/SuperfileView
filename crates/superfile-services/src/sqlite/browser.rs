@@ -1,7 +1,9 @@
 //! Read-only, bounded SQLite queries against a private WAL-aware snapshot.
+mod edit;
 use super::Snapshot;
 use crate::{limits, work::Cancellation};
 use anyhow::{Result, anyhow, ensure};
+pub use edit::{CellEdit, CellValue};
 use rusqlite::{Connection, params_from_iter};
 use std::{
     path::Path,
@@ -10,6 +12,7 @@ use std::{
 };
 
 pub struct Database {
+    original: Option<(std::path::PathBuf, (u64, u64))>,
     snapshot: Snapshot,
     pub tables: Vec<String>,
 }
@@ -43,7 +46,39 @@ fn preview_text(value: &[u8]) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(text)
 }
 pub fn open(path: &Path, cancel: &Cancellation) -> Result<Arc<Database>> {
+    open_for_preview(path, false, cancel)
+}
+
+pub fn open_local(path: &Path, cancel: &Cancellation) -> Result<Arc<Database>> {
+    open_for_preview(path, true, cancel)
+}
+
+fn open_for_preview(
+    path: &Path,
+    allow_edits: bool,
+    cancel: &Cancellation,
+) -> Result<Arc<Database>> {
+    let identified = || -> Result<_> {
+        Ok((
+            std::fs::canonicalize(path)?,
+            crate::platform::path_identity(path)?,
+        ))
+    };
+    let original = if allow_edits
+        && super::main_path(path) == path
+        && !std::fs::metadata(path)?.permissions().readonly()
+    {
+        Some(identified()?)
+    } else {
+        None
+    };
     let snapshot = super::prepare_cancellable(path, cancel)?;
+    ensure!(
+        original
+            .as_ref()
+            .is_none_or(|saved| identified().ok().as_ref() == Some(saved)),
+        "Database replaced while opening"
+    );
     let path = snapshot
         .database
         .as_ref()
@@ -67,10 +102,26 @@ pub fn open(path: &Path, cancel: &Cancellation) -> Result<Arc<Database>> {
         .prepare("SELECT name FROM sqlite_schema WHERE type IN ('table','view') ORDER BY name")?
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
-    Ok(Arc::new(Database { snapshot, tables }))
+    Ok(Arc::new(Database {
+        original,
+        snapshot,
+        tables,
+    }))
 }
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
+}
+// Keep expressions shallow enough for SQLite's parser when a table has thousands of columns.
+fn balanced(operator: &str, terms: &[String]) -> String {
+    match terms.len() {
+        0 => "0".into(),
+        1 => terms[0].clone(),
+        n => format!(
+            "({} {operator} {})",
+            balanced(operator, &terms[..n / 2]),
+            balanced(operator, &terms[n / 2..])
+        ),
+    }
 }
 impl Database {
     pub fn source_stamp(&self) -> Option<super::SourceStamp> {
@@ -114,16 +165,16 @@ impl Database {
             .filter(|(_, pk)| *pk > 0)
             .collect::<Vec<_>>();
         keys.sort_by_key(|(_, pk)| *pk);
-        let (kind, definition): (String, String) = connection.query_row(
-            "SELECT type, coalesce(sql,'') FROM sqlite_schema WHERE name=?",
+        let (kind, without_rowid): (String, bool) = connection.query_row(
+            "SELECT type,wr FROM pragma_table_list WHERE schema='main' AND name=?",
             [table],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let rowid = ["_rowid_", "rowid", "oid"]
             .into_iter()
             .find(|alias| !names.iter().any(|name| name.eq_ignore_ascii_case(alias)));
-        let order = if kind == "table"
-            && !definition.to_ascii_uppercase().contains("WITHOUT ROWID")
+        let order = if matches!(kind.as_str(), "table" | "virtual" | "shadow")
+            && !without_rowid
             && let Some(rowid) = rowid
         {
             vec![rowid.to_string()]
@@ -140,18 +191,8 @@ impl Database {
         if !query.search.is_empty() {
             // One parameter reused across all columns avoids SQLite's variable limit.
             values.push(query.search.clone());
-            fn disjunction(parts: &[String]) -> String {
-                match parts.len() {
-                    0 => "0".into(),
-                    1 => parts[0].clone(),
-                    len => format!(
-                        "({} OR {})",
-                        disjunction(&parts[..len / 2]),
-                        disjunction(&parts[len / 2..])
-                    ),
-                }
-            }
-            conditions.push(disjunction(
+            conditions.push(balanced(
+                "OR",
                 &query
                     .columns
                     .iter()

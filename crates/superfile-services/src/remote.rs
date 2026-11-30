@@ -1,4 +1,4 @@
-//! SSH connection records and read-only SFTP access. Call on background workers.
+//! SSH connection records, SFTP browsing, and explicit text writeback. Call on background workers.
 mod sftp;
 
 use crate::{storage, work::Cancellation};
@@ -214,12 +214,14 @@ pub struct Session {
     transport: Arc<Mutex<sftp::Sftp>>,
     pub received: Arc<AtomicU64>,
     connected: Arc<std::sync::atomic::AtomicBool>,
+    atomic_save: Arc<std::sync::atomic::AtomicBool>,
     cache: Arc<tempfile::TempDir>,
     versions: Arc<Mutex<BTreeMap<PathBuf, RemoteVersion>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileStamp {
+    pub owner: Option<(u32, u32)>,
     pub size: Option<u64>,
     pub modified: Option<u32>,
     pub mode: u32,
@@ -228,7 +230,31 @@ pub struct FileStamp {
 pub type RemoteVersion = BTreeMap<PathBuf, Option<FileStamp>>;
 impl Session {
     pub fn connect(connection: Connection, cancel: &Cancellation) -> Result<Self> {
-        let mut transport = sftp::Sftp::connect(&connection, cancel)?;
+        let transport = sftp::Sftp::connect(&connection, cancel)?;
+        Self::from_transport(connection, transport, cancel)
+    }
+    #[cfg(all(unix, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn from_native_test_server(executable: &Path, root: &Path) -> Result<Self> {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new(executable);
+        command.arg("-d").arg(root).process_group(0);
+        let cancel = Cancellation::default();
+        let transport = sftp::Sftp::start(command, &cancel)?;
+        Self::from_transport(
+            Connection {
+                host: "127.0.0.1".into(),
+                ..Default::default()
+            },
+            transport,
+            &cancel,
+        )
+    }
+    fn from_transport(
+        connection: Connection,
+        mut transport: sftp::Sftp,
+        cancel: &Cancellation,
+    ) -> Result<Self> {
         let home = transport.realpath(Path::new("."), cancel)?;
         let cache = tempfile::Builder::new()
             .prefix("superfile-remote-")
@@ -236,6 +262,9 @@ impl Session {
         Ok(Self {
             connection,
             home,
+            atomic_save: Arc::new(std::sync::atomic::AtomicBool::new(
+                transport.supports_replace(),
+            )),
             transport: Arc::new(Mutex::new(transport)),
             received: Arc::new(AtomicU64::new(0)),
             cache: Arc::new(cache),
@@ -255,6 +284,8 @@ impl Session {
                     if !transport.healthy() {
                         self.connected.store(false, Ordering::Relaxed);
                         *transport = sftp::Sftp::connect(&self.connection, cancel)?;
+                        self.atomic_save
+                            .store(transport.supports_replace(), Ordering::Relaxed);
                     }
                     let result = operation(&mut transport);
                     self.connected.store(transport.healthy(), Ordering::Relaxed);
@@ -268,6 +299,48 @@ impl Session {
                 }
             }
         }
+    }
+    pub fn supports_atomic_save(&self) -> bool {
+        self.atomic_save.load(Ordering::Relaxed)
+    }
+    pub fn save_text(
+        &self,
+        path: &Path,
+        original: &RemoteVersion,
+        expected: &[u8],
+        output: &[u8],
+        cancel: &Cancellation,
+    ) -> Result<RemoteVersion> {
+        ensure!(
+            output.len() as u64 <= crate::files::MAX_DOCUMENT_BYTES,
+            "Remote text exceeds editor limit"
+        );
+        let stamp = original
+            .get(path)
+            .and_then(Option::as_ref)
+            .context("Remote file has no opened version")?;
+        let target = self.cache_path(path)?;
+        let mut cache =
+            tempfile::NamedTempFile::new_in(target.parent().context("Invalid remote cache path")?)?;
+        use std::io::Write;
+        cache.write_all(output)?;
+        crate::platform::restrict_permissions(cache.path(), 0o400)?;
+        let saved = self.with_transport(cancel, |t| {
+            let saved = t.replace_text(path, stamp, expected, output, cancel)?;
+            cache
+                .into_temp_path()
+                .persist(&target)
+                .map_err(|e| e.error)
+                .context("Remote write acknowledged. Retry to refresh the local cache.")?;
+            Ok(saved)
+        })?;
+        let mut version = original.clone();
+        version.insert(path.to_owned(), Some(saved));
+        self.versions
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Remote version cache unavailable"))?
+            .insert(path.to_owned(), version.clone());
+        Ok(version)
     }
     pub fn is_connected(&self) -> bool {
         match self.transport.try_lock() {
@@ -383,8 +456,12 @@ impl Session {
         cancel: &Cancellation,
     ) -> Result<crate::documents::Content> {
         let stamp = self.with_transport(cancel, |transport| transport.stat(path, cancel))?;
-        let mut version = RemoteVersion::from([(path.to_path_buf(), Some(stamp))]);
         let target = self.download(path, cancel)?;
+        ensure!(
+            self.with_transport(cancel, |transport| transport.stat(path, cancel))? == stamp,
+            "Remote file changed while opening. Retry the read."
+        );
+        let mut version = RemoteVersion::from([(path.to_path_buf(), Some(stamp))]);
         let content = crate::documents::read_content_cancellable(&target, cancel)?;
         if matches!(content, crate::documents::Content::Sqlite(_)) {
             for suffix in ["-wal", "-journal"] {

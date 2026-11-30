@@ -1,4 +1,5 @@
 mod application_menu;
+mod content_search;
 mod editing;
 mod editor_font_picker;
 mod file_operations;
@@ -12,6 +13,7 @@ mod session;
 mod settings;
 mod sharing;
 mod tabs;
+mod text_files;
 mod toolbar;
 mod updates;
 mod usage;
@@ -125,6 +127,8 @@ pub struct Workspace {
     refresh_notice: Option<(SharedString, SharedString)>,
     loading: bool,
     loading_path: Option<PathBuf>,
+    preview_origin: Option<header::Target>,
+    preview_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     incoming_files: std::collections::VecDeque<loading::IncomingFile>,
     incoming_file_task: Option<Task<()>>,
@@ -429,6 +433,8 @@ impl Workspace {
             refresh_notice: None,
             loading: false,
             loading_path: None,
+            preview_origin: None,
+            preview_task: None,
             load_task: None,
             incoming_files: std::collections::VecDeque::new(),
             incoming_file_task: None,
@@ -496,6 +502,8 @@ impl Workspace {
     }
 
     pub(crate) fn show_home(&mut self, cx: &mut Context<Self>) {
+        self.preview_origin = None;
+        self.preview_task = None;
         self.empty_home = true;
         if !self.tabs.is_empty() {
             let index =

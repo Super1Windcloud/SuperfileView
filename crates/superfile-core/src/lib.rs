@@ -11,6 +11,7 @@ pub mod resources;
 pub mod session;
 pub mod structured;
 pub mod table;
+pub mod text_format;
 pub mod update;
 mod workspace;
 

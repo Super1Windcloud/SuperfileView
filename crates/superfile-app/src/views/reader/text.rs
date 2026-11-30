@@ -168,18 +168,10 @@ impl Reader {
         if self.projection.is_none() || self.is_json() {
             return;
         }
-        let preview = match self.preview_preference() {
-            Some("html") => cx
-                .try_global::<crate::app::ReaderPreferences>()
-                .is_none_or(|prefs| prefs.html_preview),
-            Some("csv") => cx
-                .try_global::<crate::app::ReaderPreferences>()
-                .is_none_or(|prefs| prefs.csv_preview),
-            Some("markdown") | None => cx
-                .try_global::<crate::app::ReaderPreferences>()
-                .is_none_or(|prefs| prefs.markdown_preview),
-            _ => true,
-        };
+        let preview = crate::app::file_policy::default_preview(
+            self.preview_preference().unwrap_or("markdown"),
+            cx,
+        );
         if preview {
             self.set_preview(true, cx);
         }
@@ -277,7 +269,31 @@ impl Reader {
             ReaderMode::Source
         }
     }
-    pub fn reveal_anchor(&mut self, anchor: &str, cx: &mut App) {
+    pub fn reveal_anchor(&mut self, anchor: &str, window: &mut Window, cx: &mut App) {
+        if let Some((line, offset)) = anchor
+            .strip_prefix("superfile-source-line-")
+            .and_then(|s| s.split_once('/'))
+            .and_then(|(l, b)| Some((l.parse::<usize>().ok()?, b.parse::<u64>().ok()?)))
+        {
+            if let Some(source) = self.source() {
+                use gpui_kit::component::input::RopeExt;
+                source.edit.editor().update(cx, |editor, cx| {
+                    let row = line.saturating_sub(1);
+                    let range =
+                        editor.text().line_start_offset(row)..editor.text().line_end_offset(row);
+                    editor.set_selected_range(range, cx);
+                    let height = editor.line_height().unwrap_or(px(20.));
+                    editor.set_scroll_offset(point(px(0.), -height * row as f32), cx);
+                });
+                self.set_preview(false, cx);
+            } else if let Renderer::Surface(view) = &self.renderer {
+                view.go_to_line(line, cx);
+            } else if let Renderer::Paged { view, .. } = &self.renderer {
+                view.update(cx, |v, cx| v.reveal_offset(offset, window, cx));
+                self.set_preview(false, cx);
+            }
+            return;
+        }
         if let Renderer::Paged {
             html: Some((browser, _)),
             ..

@@ -10,6 +10,8 @@ pub struct Node {
     pub value: String,
     pub kind: &'static str,
     pub children: Vec<usize>,
+    /// Offsets into the exact source snapshot, when provided by a lossless parser.
+    pub source_range: Option<std::ops::Range<usize>>,
 }
 
 #[derive(Default)]
@@ -128,6 +130,7 @@ impl TreeBuilder {
             full_value: full_value.map(str::to_owned),
             kind,
             children: Vec::new(),
+            source_range: None,
         });
         self.used = old_bytes
             + strings
@@ -137,6 +140,10 @@ impl TreeBuilder {
                     as u64
             });
         Ok(index)
+    }
+
+    pub fn set_source_range(&mut self, index: usize, range: std::ops::Range<usize>) {
+        self.tree.nodes[index].source_range = Some(range);
     }
 
     pub fn len(&self) -> usize {

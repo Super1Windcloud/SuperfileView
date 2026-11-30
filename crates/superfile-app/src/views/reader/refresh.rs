@@ -32,6 +32,9 @@ impl Reader {
             return None;
         }
         let path = self.document.path.clone();
+        if let Some(encoding) = self.document.encoding_override {
+            return Some(RefreshRequest::Encoded(path, encoding));
+        }
         if self
             .projection
             .as_ref()

@@ -5,7 +5,7 @@ use crate::{
     work::Cancellation,
 };
 use anyhow::{Result, bail, ensure};
-use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use pdfcraft_render::{
     PageRenderer, ReadingColors, ReadingParams, RenderConfig, RenderRequest, device_pixels,
@@ -16,6 +16,43 @@ use std::{
     sync::{Arc, Mutex},
 };
 use superfile_core::reader_palette::ReaderPalette;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenIssue {
+    Invalid,
+    PasswordRequired,
+    UnsupportedEncryption,
+    InvalidEncryption,
+    Empty,
+}
+
+impl From<LoadPdfError> for OpenIssue {
+    fn from(error: LoadPdfError) -> Self {
+        match error {
+            LoadPdfError::Invalid => Self::Invalid,
+            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => Self::PasswordRequired,
+            LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+                Self::UnsupportedEncryption
+            }
+            LoadPdfError::Decryption(
+                DecryptionError::MissingIDEntry | DecryptionError::InvalidEncryption,
+            ) => Self::InvalidEncryption,
+        }
+    }
+}
+
+impl std::fmt::Display for OpenIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "The PDF structure could not be read.",
+            Self::PasswordRequired => "This PDF requires a password.",
+            Self::UnsupportedEncryption => "This PDF uses an unsupported encryption algorithm.",
+            Self::InvalidEncryption => "This PDF has damaged encryption metadata.",
+            Self::Empty => "This PDF has no pages.",
+        })
+    }
+}
+impl std::error::Error for OpenIssue {}
 
 pub struct PdfDocument {
     sizes: Vec<(f32, f32)>,
@@ -32,6 +69,22 @@ enum Backend {
     // same patched rasterizer shipped by PDFCraft when that Vec cannot fit.
     Mapped(Pdf),
 }
+pub struct PageText {
+    text: pdfcraft_render::PageText,
+    _memory: WorkingReservation,
+}
+impl std::ops::Deref for PageText {
+    type Target = pdfcraft_render::PageText;
+    fn deref(&self) -> &Self::Target {
+        &self.text
+    }
+}
+
+pub struct PdfMatches {
+    pub locations: Vec<(usize, std::ops::Range<usize>)>,
+    pub incomplete: bool,
+}
+
 pub struct PdfPage {
     pub png: Vec<u8>,
     pub pages: usize,
@@ -40,14 +93,15 @@ impl PdfDocument {
     pub fn open(path: &Path, cancel: &Cancellation) -> Result<Self> {
         let snapshot = Arc::new(MappedSnapshot::open(path, cancel)?);
         let bytes: &[u8] = snapshot.as_ref().as_ref();
-        let pdf = Pdf::new(snapshot.clone())
-            .map_err(|error| anyhow::anyhow!("Cannot read PDF: {error:?}"))?;
+        let pdf = Pdf::new(snapshot.clone()).map_err(OpenIssue::from)?;
         let mut sizes = Vec::new();
         for page in pdf.pages().iter() {
             cancel.check()?;
             sizes.push(page.render_dimensions());
         }
-        ensure!(!sizes.is_empty(), "PDF has no pages");
+        if sizes.is_empty() {
+            return Err(OpenIssue::Empty.into());
+        }
         let length = bytes.len() as u64;
         // Leave room for at least one preview while the input is resident.
         let headroom = u64::from(crate::limits::IMAGE_PREVIEW_EDGE).pow(2) * 16;
@@ -88,6 +142,96 @@ impl PdfDocument {
         let (w, h) = *self.sizes.get(index)?;
         let ratio = w / h;
         (ratio.is_finite() && ratio > 0.).then_some(ratio)
+    }
+
+    pub fn page_size(&self, page: usize) -> Option<(f32, f32)> {
+        self.sizes.get(page).copied()
+    }
+
+    pub fn page_text(&self, page: usize, cancel: &Cancellation) -> Result<PageText> {
+        cancel.check()?;
+        let mut backend = self
+            .backend
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        cancel.check()?;
+        let Backend::Buffered { renderer, .. } = &mut *backend else {
+            bail!("Text extraction exceeds the available PDF memory budget");
+        };
+        let text = renderer
+            .filtered_text(page, Default::default())
+            .map_err(anyhow::Error::msg)?;
+        cancel.check()?;
+        let retained = text.glyphs.capacity() * size_of::<pdfcraft_render::TextGlyph>()
+            + text.line_of.capacity() * size_of::<u32>()
+            + text.space_before.capacity()
+            + text
+                .glyphs
+                .iter()
+                .map(|glyph| glyph.text.capacity())
+                .sum::<usize>();
+        let memory = pool().reserve_working(retained as u64, retained as u64)?;
+        Ok(PageText {
+            text,
+            _memory: memory,
+        })
+    }
+
+    pub fn find_text(&self, query: &str, cancel: &Cancellation) -> Result<PdfMatches> {
+        const LIMIT: usize = 1000;
+        let mut locations = Vec::new();
+        let mut incomplete = false;
+        if !query.trim().is_empty() {
+            for page in 0..self.page_count() {
+                let text = self.page_text(page, cancel)?;
+                incomplete |= text.truncated;
+                let found =
+                    text.find_opts_limited(query, false, false, LIMIT + 1 - locations.len());
+                locations.extend(found.into_iter().map(|range| (page, range)));
+                if locations.len() > LIMIT {
+                    locations.truncate(LIMIT);
+                    incomplete = true;
+                    break;
+                }
+            }
+        }
+        Ok(PdfMatches {
+            locations,
+            incomplete,
+        })
+    }
+
+    pub fn outline(&self, cancel: &Cancellation) -> Result<Vec<(String, usize)>> {
+        cancel.check()?;
+        let bytes = match &*self
+            .backend
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+        {
+            Backend::Buffered { bytes, .. } => bytes.clone(),
+            Backend::Mapped(_) => bail!("Outline exceeds the available PDF memory budget"),
+        };
+        let info = pdfcraft_render::inspect(bytes, None)?;
+        let mut entries = Vec::new();
+        let mut stack = info
+            .outline
+            .into_iter()
+            .rev()
+            .map(|item| (0, item))
+            .collect::<Vec<_>>();
+        while let Some((depth, item)) = stack.pop() {
+            cancel.check()?;
+            if let Some(page) = item.page.filter(|&page| page < self.page_count()) {
+                entries.push((format!("{}{}", "  ".repeat(depth), item.title), page));
+            }
+            stack.extend(
+                item.children
+                    .into_iter()
+                    .rev()
+                    .map(|child| (depth + 1, child)),
+            );
+        }
+        Ok(entries)
     }
 
     pub fn render(&self, index: usize, cancel: &Cancellation) -> Result<PdfPage> {
@@ -276,6 +420,79 @@ impl PdfDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_page_text_across_rotated_pages() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../superfile-app/tests/fixtures/continuous-pages.pdf");
+        let cancel = Cancellation::default();
+        let doc = PdfDocument::open(&fixture, &cancel).unwrap();
+        let text = doc.page_text(2, &cancel).unwrap();
+        assert_eq!(text.plain_text(), "Page 3");
+        let found = doc.find_text("Page 3", &cancel).unwrap();
+        assert_eq!(
+            found.locations.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert!(!text.line_rects(found.locations[0].1.clone()).is_empty());
+    }
+
+    #[test]
+    fn empty_text_pages_bookmarks_and_typed_open_failures() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path();
+        let cancel = Cancellation::default();
+        let fixture = |encrypted: bool| {
+            let mut objects: Vec<String> = [
+                "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+                "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>",
+                "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>",
+                "<< /Title (Overview) /Parent 4 0 R /Dest [3 0 R /Fit] >>",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            if encrypted {
+                let hash = "00".repeat(32);
+                objects.push(format!(
+                    "<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /U <{hash}> /O <{hash}> >>"
+                ));
+            }
+            let mut pdf = String::from("%PDF-1.4\n");
+            let mut xrefs = String::from("0000000000 65535 f \n");
+            for (i, object) in objects.iter().enumerate() {
+                xrefs.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+                pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+            }
+            let offset = pdf.len();
+            let count = objects.len() + 1;
+            let encryption = if encrypted {
+                " /Encrypt 6 0 R /ID [<0123456789abcdef> <0123456789abcdef>]"
+            } else {
+                ""
+            };
+            pdf.push_str(&format!("xref\n0 {count}\n{xrefs}trailer\n<< /Size {count} /Root 1 0 R{encryption} >>\nstartxref\n{offset}\n%%EOF\n"));
+            std::fs::write(path, pdf).unwrap();
+        };
+        fixture(false);
+        let document = PdfDocument::open(path, &cancel).unwrap();
+        assert!(document.page_text(0, &cancel).unwrap().is_empty());
+        assert_eq!(
+            document.outline(&cancel).unwrap(),
+            vec![("Overview".into(), 0)]
+        );
+        drop(document);
+        fixture(true);
+        let issue = PdfDocument::open(path, &cancel).err().unwrap();
+        assert_eq!(
+            issue.downcast_ref::<OpenIssue>(),
+            Some(&OpenIssue::PasswordRequired)
+        );
+        std::fs::write(path, b"broken PDF").unwrap();
+        let issue = PdfDocument::open(path, &cancel).err().unwrap();
+        assert_eq!(issue.downcast_ref::<OpenIssue>(), Some(&OpenIssue::Invalid));
+    }
 
     #[test]
     fn display_frame_fits_without_png_decode_headroom() {

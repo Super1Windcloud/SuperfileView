@@ -1,7 +1,8 @@
-//! Bounded JSON structure for an on-demand, read-only tree.
+//! Bounded JSON projections with source ranges for lossless value edits.
 use crate::limits as reader_limits;
 use anyhow::{Context, Result, ensure};
 use dprint_plugin_json::configuration::{ConfigurationBuilder, TrailingCommaKind};
+use jsonc_parser::common::Ranged;
 use jsonc_parser::{ParseOptions, Scanner, ast::Value as SyntaxValue, tokens::Token};
 use serde_json::Value;
 use std::{borrow::Cow, path::Path};
@@ -149,9 +150,9 @@ pub fn parse_format_cancellable(
         text.len() <= reader_limits::JSON_INPUT_BYTES,
         "Tree input exceeds the preview size limit"
     );
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let bom_len = usize::from(text.starts_with('\u{feff}')) * 3;
+    let text = &text[bom_len..];
     let value = match format {
-        "json5" => json5::from_str(text)?,
         "ndjson" | "jsonl" => {
             let mut values = Vec::new();
             for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -161,15 +162,76 @@ pub fn parse_format_cancellable(
             Value::Array(values)
         }
         _ => {
-            let _parse_memory = reserve_syntax(text, cancel, pool)?;
-            let syntax = syntax(text, format == "jsonc")?.context("Expected a JSON value")?;
+            let parsed = reserve_syntax(text, cancel, pool).and_then(|budget| {
+                let syntax = value_syntax(text, format)?.context("Expected a JSON value")?;
+                Ok((budget, syntax))
+            });
+            let (_parse_memory, syntax) = match parsed {
+                Err(error)
+                    if format == "json5" && error.is::<jsonc_parser::errors::ParseError>() =>
+                {
+                    // A valid escaped identifier can exceed the range parser's grammar.
+                    // Keep the existing JSON5 projection readable without inventing edit offsets.
+                    return fallback_json5(text, cancel, pool);
+                }
+                result => result?,
+            };
+            if format == "json5" {
+                json5::Deserializer::from_str(text)?;
+            }
             let mut nodes = TreeBuilder::new(pool);
-            add_syntax("$", &syntax, None, &mut nodes, cancel)?;
+            add_syntax("$", &syntax, None, &mut nodes, cancel, bom_len)?;
             return Ok(nodes.finish());
         }
     };
     cancel.check()?;
     nodes_for_value(value, cancel, pool)
+}
+
+fn fallback_json5(text: &str, cancel: &Cancellation, pool: &ResourcePool) -> Result<Tree> {
+    let mut chars = text.char_indices().peekable();
+    let mut depth = 0usize;
+    while let Some((i, ch)) = chars.next() {
+        if i % 4096 == 0 {
+            cancel.check()?;
+        }
+        match ch {
+            '"' | '\'' => {
+                while let Some((_, c)) = chars.next() {
+                    if c == '\\' {
+                        chars.next();
+                    } else if c == ch {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.next_if(|(_, c)| *c == '/').is_some() => {
+                chars
+                    .by_ref()
+                    .find(|(_, c)| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'));
+            }
+            '/' if chars.next_if(|(_, c)| *c == '*').is_some() => {
+                while let Some((_, c)) = chars.next() {
+                    if c == '*' && chars.next_if(|(_, c)| *c == '/').is_some() {
+                        break;
+                    }
+                }
+            }
+            '[' | '{' => {
+                depth += 1;
+                ensure!(
+                    depth <= 128,
+                    "JSON nesting exceeds the preview limit; use Source."
+                );
+            }
+            ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let bytes = (text.len() as u64).saturating_mul(32);
+    let _budget = pool.reserve_working(bytes, bytes)?;
+    cancel.check()?;
+    nodes_for_value(json5::from_str(text)?, cancel, pool)
 }
 
 pub fn parse_jsonc(text: &str) -> Result<Tree> {
@@ -221,6 +283,40 @@ fn zed_jsonc_path(path: &Path, name: &str) -> bool {
 
 pub fn can_format(path: &Path) -> bool {
     matches!(source_dialect(path), Some("json" | "jsonc"))
+}
+
+fn value_syntax<'a>(text: &'a str, format: &str) -> Result<Option<SyntaxValue<'a>>> {
+    if format == "json5" {
+        let options = ParseOptions {
+            allow_missing_commas: false,
+            ..Default::default()
+        };
+        return Ok(jsonc_parser::parse_to_ast(text, &Default::default(), &options)?.value);
+    }
+    syntax(text, format == "jsonc")
+}
+
+/// A field edit must be one complete literal. A trailing line comment could hide the
+/// following comma or bracket when it is spliced back into the containing document.
+pub fn validate_scalar(text: &str, format: &str) -> Result<()> {
+    ensure!(
+        text.len() <= reader_limits::JSON_INPUT_BYTES,
+        "Value exceeds tree size limit"
+    );
+    let text = text.trim();
+    // Scanning before parsing bounds nested input, including pasted containers.
+    let _reservation = reserve_syntax(text, &Cancellation::default(), crate::resources::pool())?;
+    if format == "json5" {
+        json5::Deserializer::from_str(text)?;
+    }
+    let node = value_syntax(text, format)?.context("Expected a JSON value")?;
+    ensure!(
+        node.start() == 0
+            && node.end() == text.len()
+            && !matches!(node, SyntaxValue::Array(_) | SyntaxValue::Object(_)),
+        "Expected one string, number, boolean or null"
+    );
+    Ok(())
 }
 
 fn syntax(text: &str, jsonc: bool) -> Result<Option<SyntaxValue<'_>>> {
@@ -282,6 +378,7 @@ fn add_syntax(
     parent: Option<usize>,
     nodes: &mut TreeBuilder,
     cancel: &Cancellation,
+    bom_len: usize,
 ) -> Result<()> {
     cancel.check()?;
     ensure!(
@@ -327,6 +424,7 @@ fn add_syntax(
         SyntaxValue::NullKeyword(_) => ("null", "null".into(), Some("null")),
     };
     let index = nodes.push(&display_key, key, &label, full_value, kind, parent)?;
+    nodes.set_source_range(index, bom_len + node.start()..bom_len + node.end());
     match node {
         SyntaxValue::Object(object) => {
             for property in &object.properties {
@@ -336,12 +434,20 @@ fn add_syntax(
                     Some(index),
                     nodes,
                     cancel,
+                    bom_len,
                 )?;
             }
         }
         SyntaxValue::Array(array) => {
             for (i, value) in array.elements.iter().enumerate() {
-                add_syntax(&format!("[{i}]"), value, Some(index), nodes, cancel)?;
+                add_syntax(
+                    &format!("[{i}]"),
+                    value,
+                    Some(index),
+                    nodes,
+                    cancel,
+                    bom_len,
+                )?;
             }
         }
         _ => {}
@@ -505,6 +611,35 @@ fn move_opening_line_comments<'a>(text: &'a str, cancel: &Cancellation) -> Resul
 #[cfg(test)]
 mod jsonc_tests {
     use super::*;
+
+    #[test]
+    fn scalar_ranges_preserve_duplicate_keys_comments_bom_and_literal_spelling() -> Result<()> {
+        let text = "\u{feff}{key: 0xF0, /* 中文 */ key: 'two', other: +.50,}";
+        let tree = parse_format(text, "json5")?;
+        let literals = tree[0]
+            .children
+            .iter()
+            .map(|&id| &text[tree[id].source_range.clone().unwrap()])
+            .collect::<Vec<_>>();
+        assert_eq!(literals, ["0xF0", "'two'", "+.50"]);
+        let mut edited = text.to_owned();
+        let new_value = "'三😀'";
+        validate_scalar(new_value, "json5")?;
+        edited.replace_range(tree[2].source_range.clone().unwrap(), new_value);
+        assert_eq!(
+            edited,
+            "\u{feff}{key: 0xF0, /* 中文 */ key: '三😀', other: +.50,}"
+        );
+        assert!(validate_scalar(new_value, "json").is_err());
+        assert!(parse_format("{unquoted-key:4}", "json5").is_err());
+        let escaped = parse_format(r#"{\u0061:4}"#, "json5")?;
+        assert_eq!(escaped[1].key, "a");
+        assert!(escaped[1].source_range.is_none());
+        for invalid in ["1 //", "[2]", "1, 2", "'unfinished"] {
+            assert!(validate_scalar(invalid, "json5").is_err(), "{invalid}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn syntax_tree_preserves_property_order_and_number_source() -> Result<()> {

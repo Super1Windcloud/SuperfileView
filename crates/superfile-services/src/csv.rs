@@ -1,6 +1,7 @@
-//! Bounded CSV records for a read-only table; source bytes are never rewritten.
+//! Bounded CSV records, row filters and lossless cell replacements.
 use crate::limits as reader_limits;
 use anyhow::Result;
+use superfile_core::table::RowOrigin;
 pub use superfile_core::table::TablePage;
 struct RecordReader<'a, R> {
     inner: R,
@@ -48,15 +49,27 @@ pub fn read_page(
     column_start: usize,
     cancel: &crate::work::Cancellation,
 ) -> Result<TablePage> {
-    read_page_with_pool(
+    Ok(read_filtered_page(input, delimiter, row_start, column_start, "", cancel)?.0)
+}
+pub fn read_filtered_page(
+    input: impl std::io::Read,
+    delimiter: u8,
+    row_start: usize,
+    column_start: usize,
+    filter: &str,
+    cancel: &crate::work::Cancellation,
+) -> Result<(TablePage, Vec<RowOrigin>)> {
+    read_window(
         input,
         delimiter,
         row_start,
         column_start,
+        filter,
         cancel,
         crate::resources::pool(),
     )
 }
+#[cfg(test)]
 fn read_page_with_pool(
     input: impl std::io::Read,
     delimiter: u8,
@@ -65,6 +78,17 @@ fn read_page_with_pool(
     cancel: &crate::work::Cancellation,
     pool: &crate::resources::ResourcePool,
 ) -> Result<TablePage> {
+    Ok(read_window(input, delimiter, row_start, column_start, "", cancel, pool)?.0)
+}
+fn read_window(
+    input: impl std::io::Read,
+    delimiter: u8,
+    row_start: usize,
+    column_start: usize,
+    filter: &str,
+    cancel: &crate::work::Cancellation,
+    pool: &crate::resources::ResourcePool,
+) -> Result<(TablePage, Vec<RowOrigin>)> {
     cancel.check()?;
     let initial = parser_bytes(reader_limits::IO_BUFFER_BYTES);
     let mut memory = pool.reserve_working(initial, initial)?;
@@ -89,22 +113,22 @@ fn read_page_with_pool(
     let mut bytes = 0;
     let mut cells = 0;
     let mut index = 0;
-    loop {
+    let mut origins = Vec::new();
+    let more = loop {
         match reader.read_record(&mut record) {
-            Ok(false) => break,
+            Ok(false) => break false,
             Ok(true) => {}
             Err(_) if reader.get_ref().pressured && !rows.is_empty() => {
-                return Ok(TablePage {
-                    rows: rows.finish(),
-                    columns,
-                    more: true,
-                });
+                break true;
             }
             Err(error) => return Err(error.into()),
         }
         cancel.check()?;
         reader.get_mut().remaining = reader_limits::CSV_INPUT_BYTES;
         reader.get_mut().read_in_record = 0;
+        if !filter.is_empty() && !record.iter().any(|cell| cell.contains(filter)) {
+            continue;
+        }
         if index < row_start {
             index += 1;
             continue;
@@ -121,11 +145,7 @@ fn read_page_with_pool(
                 || bytes + row_bytes > reader_limits::CSV_INPUT_BYTES
                 || cells + row_cells > reader_limits::CSV_CELLS)
         {
-            return Ok(TablePage {
-                rows: rows.finish(),
-                columns,
-                more: true,
-            });
+            break true;
         }
         bytes += row_bytes;
         cells += row_cells;
@@ -133,25 +153,138 @@ fn read_page_with_pool(
             if rows.is_empty() {
                 return Err(error.into());
             }
-            return Ok(TablePage {
-                rows: rows.finish(),
-                columns,
-                more: true,
-            });
+            break true;
         }
+        let pos = record.position().expect("record has input position");
+        origins.push(RowOrigin {
+            number: usize::try_from(pos.record())?,
+            byte: pos.byte(),
+        });
         index += 1;
+    };
+    Ok((
+        TablePage {
+            rows: rows.finish(),
+            columns,
+            more,
+        },
+        origins,
+    ))
+}
+
+/// Locate a field in the same source snapshot used to produce the page. Decline
+/// ambiguous malformed quoting rather than modifying a possibly different value.
+pub fn cell_range(
+    text: &str,
+    record_byte: u64,
+    column: usize,
+    delimiter: u8,
+    expected: &str,
+) -> Option<std::ops::Range<usize>> {
+    let bytes = text.as_bytes();
+    let mut pos = usize::try_from(record_byte).ok()?;
+    if pos == 0 && text.starts_with('\u{feff}') {
+        pos = 3;
     }
-    Ok(TablePage {
-        rows: rows.finish(),
-        columns,
-        more: false,
-    })
+    // csv's recorded offset can precede CRLF's LF and skipped blank records.
+    while matches!(bytes.get(pos), Some(b'\r' | b'\n')) {
+        pos += 1;
+    }
+    for col in 0..=column {
+        let start = pos;
+        if bytes.get(pos) == Some(&b'"') {
+            pos += 1;
+            loop {
+                let end = text.get(pos..)?.find('"')? + pos;
+                pos = end + 1;
+                if bytes.get(pos) != Some(&b'"') {
+                    break;
+                }
+                pos += 1;
+            }
+        } else {
+            while bytes
+                .get(pos)
+                .is_some_and(|&b| b != delimiter && b != b'\r' && b != b'\n')
+            {
+                pos += 1;
+            }
+        }
+        let next = bytes.get(pos).copied();
+        if next.is_some_and(|ch| ch != delimiter && ch != b'\r' && ch != b'\n') {
+            return None;
+        }
+        if col == column {
+            let raw = text.get(start..pos)?;
+            let matches =
+                if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                    inner.replace("\"\"", "\"") == expected
+                } else {
+                    raw == expected
+                };
+            return matches.then_some(start..pos);
+        }
+        if next != Some(delimiter) {
+            return None;
+        }
+        pos += 1;
+    }
+    None
+}
+
+pub fn encode_cell(value: &str, original: &str, delimiter: u8) -> String {
+    if original.starts_with('"')
+        || value.is_empty()
+        || value
+            .bytes()
+            .any(|b| b == delimiter || matches!(b, b'"' | b'\r' | b'\n'))
+    {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{resources::ResourcePool, work::Cancellation};
+
+    #[test]
+    fn filtered_cells_keep_original_record_and_byte_offsets() -> Result<()> {
+        for delimiter in *b",\t" {
+            let text = "\u{feff}name,value,code\r\n\n中文,\"😀\r\n第二行\",01\r\nother,unchanged,02\r\n中文,\"two\"\"quotes\",03\r\n".replace(',', &(delimiter as char).to_string());
+            let (page, origins) = read_filtered_page(
+                text.as_bytes(),
+                delimiter,
+                1,
+                1,
+                "中文",
+                &Default::default(),
+            )?;
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(origins[0].number, 3);
+            assert_eq!(page.rows[0][0], "two\"quotes");
+            let range = cell_range(&text, origins[0].byte, 1, delimiter, &page.rows[0][0]).unwrap();
+            assert_eq!(&text[range.clone()], "\"two\"\"quotes\"");
+            let mut edited = text.clone();
+            let replacement = encode_cell("new\n\"", &text[range.clone()], delimiter);
+            edited.replace_range(range, &replacement);
+            assert_eq!(edited, text.replace("\"two\"\"quotes\"", "\"new\n\"\"\""));
+            let (_, origins) =
+                read_filtered_page(text.as_bytes(), delimiter, 0, 0, "", &Default::default())?;
+            assert_eq!(
+                &text[cell_range(&text, origins[0].byte, 0, delimiter, "name").unwrap()],
+                "name"
+            );
+            assert_eq!(
+                &text[cell_range(&text, origins[1].byte, 1, delimiter, "😀\r\n第二行").unwrap()],
+                "\"😀\r\n第二行\""
+            );
+            assert!(cell_range(&text, origins[1].byte, 8, delimiter, "").is_none());
+        }
+        Ok(())
+    }
 
     #[test]
     fn shared_pressure_pages_rows_without_skipping_quoted_or_unicode_values() {

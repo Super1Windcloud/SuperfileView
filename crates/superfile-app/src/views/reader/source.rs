@@ -304,6 +304,39 @@ pub(super) fn show_text_dialog(title: String, text: String, window: &mut Window,
     });
 }
 
+pub(crate) fn show_text_comparison(
+    title: String,
+    left_label: String,
+    left: String,
+    right_label: String,
+    right: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let left = cx.new(|cx| TextDialog::new(left, window, cx));
+    let right = cx.new(|cx| TextDialog::new(right, window, cx));
+    crate::views::dialog_drag::open(window, cx, move |dialog, window, cx, drag| {
+        let panel = |label: &String, view: &Entity<TextDialog>| {
+            gpui_kit::component::v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(div().text_sm().px_2().child(label.clone()))
+                .child(div().flex_1().min_h_0().child(view.clone()))
+        };
+        dialog
+            .title(crate::views::dialog_drag::title(drag, title.clone(), cx))
+            .width((window.viewport_size().width - px(32.)).min(px(1100.)))
+            .child(
+                gpui_kit::component::h_flex()
+                    .h((window.viewport_size().height * 0.65).min(px(700.)))
+                    .gap_2()
+                    .child(panel(&left_label, &left))
+                    .child(panel(&right_label, &right)),
+            )
+    });
+}
+
 #[cfg(test)]
 mod format_registry_tests {
     #[test]

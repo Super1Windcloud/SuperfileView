@@ -16,6 +16,7 @@ type PreviewAction = std::rc::Rc<dyn Fn(&mut App)>;
 /// Paging replaces the buffer, so browsing an unbounded file stays bounded.
 pub(super) struct PagedReader {
     memory: superfile_core::resources::ResourceLease,
+    fallback: Option<superfile_services::documents::ReadFailure>,
     suspended: bool,
     expanded: bool,
     resume_scroll: Point<Pixels>,
@@ -79,6 +80,7 @@ impl PagedReader {
         };
         let mut reader = Self {
             memory: superfile_services::resources::pool().track(0, memory_class),
+            fallback: page.fallback.take(),
             suspended: false,
             expanded: page.end.saturating_sub(page.start) > superfile_services::paged::PAGE_BYTES,
             resume_scroll: point(px(0.), px(0.)),
@@ -100,6 +102,25 @@ impl PagedReader {
         };
         reader.account();
         reader
+    }
+    pub(super) fn mode_detail(&self) -> String {
+        use superfile_services::locale::tr;
+        let mode = if self.page.source.binary {
+            "File bytes"
+        } else if self.page.source.is_generated() {
+            "Extracted document text"
+        } else {
+            "Paged source"
+        };
+        match &self.fallback {
+            Some(reason) => format!(
+                "{} · {} · {}",
+                tr(mode),
+                tr(reason.kind.label()),
+                reason.detail
+            ),
+            None => tr(mode),
+        }
     }
     pub(super) fn byte_range_label(&self) -> Option<String> {
         let page = &self.page;
@@ -331,6 +352,25 @@ impl PagedReader {
             });
         }));
         cx.notify();
+    }
+    pub(super) fn reveal_offset(
+        &mut self,
+        offset: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.source_editor.is_none() || offset >= self.page.total {
+            return;
+        }
+        if self
+            .source_editor
+            .as_ref()
+            .is_some_and(|source| source.is_dirty())
+        {
+            return;
+        }
+        self.continuous = None;
+        self.load(offset, false, false, window, cx);
     }
     fn load(
         &mut self,

@@ -9,7 +9,7 @@ use gpui_kit::{
     *,
 };
 use std::collections::HashMap;
-use superfile_core::table::TablePage;
+use superfile_core::table::{RowOrigin, TablePage};
 
 #[derive(Clone, Copy)]
 pub(super) enum TableRequest {
@@ -20,7 +20,13 @@ pub(super) enum TableRequest {
     NextColumns,
 }
 
+type EditCell = std::rc::Rc<dyn Fn(RowOrigin, usize, &str, &mut Window, &mut App) -> bool>;
+type FilterRows = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 pub(super) struct TableView {
+    pub(super) edit_cell: Option<EditCell>,
+    pub(super) filter_rows: Option<FilterRows>,
+    pub(super) filter: String,
+    pub(super) origins: Vec<RowOrigin>,
     host: ReaderHost,
     show_detail: fn(String, String, &mut Window, &mut App),
     columns_limit: usize,
@@ -48,6 +54,10 @@ impl TableView {
         show_detail: fn(String, String, &mut Window, &mut App),
     ) -> Self {
         Self {
+            origins: Vec::new(),
+            edit_cell: None,
+            filter_rows: None,
+            filter: String::new(),
             host,
             show_detail,
             columns_limit,
@@ -87,6 +97,7 @@ impl TableView {
         self.column_start = column;
         self.has_previous = has_previous;
         self.page = TablePage::default();
+        self.origins = Vec::new();
         self.image_urls.clear();
         self.images.clear();
         self.error = None;
@@ -139,6 +150,7 @@ impl TableView {
             ));
         }
         self.page = TablePage::default();
+        self.origins = Vec::new();
         self.images.clear();
         self.busy = false;
     }
@@ -164,6 +176,11 @@ impl TableView {
         else {
             return;
         };
+        if let (Some(edit), Some(origin)) = (&self.edit_cell, self.origins.get(row))
+            && edit(*origin, self.column_start + column, &value, window, cx)
+        {
+            return;
+        }
         (self.show_detail)((self.host.translate)("Full cell value"), value, window, cx);
     }
 }
@@ -237,7 +254,7 @@ impl Render for TableView {
                             if row >= view.page.rows.len() { return div().h(row_height).into_any_element(); }
                             h_flex().h(row_height).w_full().overflow_hidden().border_b_1().border_color(cx.theme().border)
                                 .child(div().w(row_width).flex_shrink_0().px_2().text_color(cx.theme().muted_foreground)
-                                    .child((view.row_start + row + 1).to_string()))
+                                    .child((view.origins.get(row).map_or(view.row_start + row, |origin| origin.number) + 1).to_string()))
                                 .children((0..columns).map(|column| {
                                     let value = view.page.rows[row].get(column).map(String::as_str).unwrap_or("");
                                     let preview = value.chars().take(view.cell_chars)
@@ -276,7 +293,7 @@ impl Render for TableView {
                                     };
                                     let cell = div().id(("csv-cell", row * columns + column)).w(cell_width).h_full().flex_shrink_0().px_3()
                                         .flex().items_center().overflow_hidden()
-                                        .child(body)
+                                        .cursor_pointer().child(body)
                                         .on_double_click(cx.listener(move |view, _, window, cx| view.show_cell(row, column, window, cx)));
                                     #[cfg(test)]
                                     let cell = cell.test_support();
@@ -292,6 +309,12 @@ impl Render for TableView {
                     self.error.clone().unwrap_or_else(|| format!("{} · rows {}–{} · columns {}–{}", self.format,
                         self.row_start + 1, self.row_start + self.page.rows.len(), self.column_start + 1, self.column_start + columns))
                 }))
+                .when(!geographic && self.filter_rows.is_some(), |bar| bar.child(
+                    Button::new("csv-filter").label(if self.filter.is_empty() { (self.host.translate)("Filter rows") } else { format!("{} · {}", (self.host.translate)("Filter rows"), self.filter) })
+                        .max_w(px(170.)).on_click(cx.listener(|view, _, window, cx| {
+                            if let Some(filter) = &view.filter_rows { filter(window, cx); }
+                        }))
+                ))
                 .when(self.error.is_some(), |bar| bar.child(
                     Button::new("csv-retry").label((self.host.translate)("Retry"))
                         .on_click(cx.listener(|view, _, _, cx| view.request(TableRequest::Retry, cx)))
