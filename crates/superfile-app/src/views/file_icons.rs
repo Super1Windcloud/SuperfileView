@@ -159,23 +159,29 @@ pub fn file_icon(path: &Path, cx: &App) -> Img {
     match file_icon_theme::active(cx) {
         FileIconTheme::AtomMaterial => atom_image(atom_icon_name(path, light)),
         FileIconTheme::Material => image(format!("file-icons/{}.png", icon_name(path, light))),
+        FileIconTheme::Imported(_) => file_icon_theme::image(path, None, light, cx).map_or_else(
+            || atom_image(atom_icon_name(path, light)),
+            |image| img(image).size(px(16.)).flex_shrink_0(),
+        ),
     }
 }
 
 pub fn folder_icon(path: &Path, expanded: bool, cx: &App) -> Option<Img> {
-    if file_icon_theme::active(cx) != FileIconTheme::AtomMaterial {
+    if file_icon_theme::active(cx) == &FileIconTheme::Material {
         return None;
+    }
+    let light = !cx.theme().is_dark();
+    if let Some(image) = file_icon_theme::image(path, Some(expanded), light, cx) {
+        return Some(img(image).size(px(16.)).flex_shrink_0());
     }
     let name = path
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    Some(atom_image(atom_material_icons::theme().folder_icon(
-        &name,
-        expanded,
-        !cx.theme().is_dark(),
-    )))
+    Some(atom_image(
+        atom_material_icons::theme().folder_icon(&name, expanded, light),
+    ))
 }
 
 #[cfg(test)]

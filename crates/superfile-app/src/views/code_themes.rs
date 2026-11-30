@@ -50,10 +50,24 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn open(window: &mut Window, cx: &mut App) {
+    open_panel(false, window, cx);
+}
+
+pub(crate) fn open_import(window: &mut Window, cx: &mut App) {
+    open_panel(true, window, cx);
+}
+
+fn open_panel(import: bool, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         return;
     }
     let panel = cx.new(|cx| CodeThemePanel::new(window, cx));
+    if import {
+        let panel = panel.clone();
+        window.defer(cx, move |window, cx| {
+            panel.update(cx, |view, cx| view.import(window, cx))
+        });
+    }
     super::dialog_drag::open(window, cx, move |dialog, window, cx, drag| {
         let height = (window.viewport_size().height - px(160.)).clamp(px(230.), px(530.));
         dialog

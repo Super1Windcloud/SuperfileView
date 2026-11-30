@@ -11,9 +11,10 @@ use gpui_kit::{
     },
     *,
 };
+use superfile_services::locale::tr;
 use superfile_services::preferences::{Appearance, FileIconTheme};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum PreferenceChoice {
     Theme(Appearance),
     FileIcons(FileIconTheme),
@@ -23,8 +24,8 @@ enum PreferenceChoice {
 fn preference_picker(
     id: &'static str,
     label: &'static str,
-    value: &'static str,
-    options: Vec<(PreferenceChoice, &'static str)>,
+    value: String,
+    options: Vec<(PreferenceChoice, String)>,
     cx: &App,
 ) -> AnyElement {
     Button::new(id)
@@ -38,30 +39,28 @@ fn preference_picker(
         .accessibility_label(format!(
             "{}: {}",
             superfile_services::locale::tr(label),
-            superfile_services::locale::tr(value)
+            value
         ))
         .child(
             h_flex()
                 .gap_2()
-                .child(superfile_services::locale::tr(value))
+                .child(div().max_w(px(140.)).truncate().child(value))
                 .child(Icon::new(gpui_kit::assets::IconName::ChevronDown).size(px(14.))),
         )
         .dropdown_menu(move |mut menu, _, _| {
             for (choice, label) in &options {
-                let choice = *choice;
-                menu = menu.item(
-                    PopupMenuItem::new(superfile_services::locale::tr(label)).on_click(
-                        move |_, _, cx| match choice {
-                            PreferenceChoice::Theme(mode) => crate::app::set_appearance(mode, cx),
-                            PreferenceChoice::FileIcons(theme) => {
-                                crate::app::file_icon_theme::select(theme, cx)
-                            }
-                            PreferenceChoice::Language(language) => {
-                                crate::app::change_language(language, cx)
-                            }
-                        },
-                    ),
-                );
+                let choice = choice.clone();
+                menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
+                    match &choice {
+                        PreferenceChoice::Theme(mode) => crate::app::set_appearance(*mode, cx),
+                        PreferenceChoice::FileIcons(theme) => {
+                            crate::app::file_icon_theme::select(theme.clone(), cx)
+                        }
+                        PreferenceChoice::Language(language) => {
+                            crate::app::change_language(language, cx)
+                        }
+                    }
+                }));
             }
             menu
         })
@@ -105,50 +104,63 @@ impl Workspace {
         let theme = preference_picker(
             "settings-theme",
             "Theme",
-            match appearance {
+            tr(match appearance {
                 Appearance::System => "Follow System",
                 Appearance::Light => "Light",
                 Appearance::Dark => "Dark",
-            },
+            }),
             vec![
-                (PreferenceChoice::Theme(Appearance::System), "Follow System"),
-                (PreferenceChoice::Theme(Appearance::Light), "Light"),
-                (PreferenceChoice::Theme(Appearance::Dark), "Dark"),
+                (
+                    PreferenceChoice::Theme(Appearance::System),
+                    tr("Follow System"),
+                ),
+                (PreferenceChoice::Theme(Appearance::Light), tr("Light")),
+                (PreferenceChoice::Theme(Appearance::Dark), tr("Dark")),
             ],
             cx,
         );
-        let file_icons = preference_picker(
-            "settings-file-icon-theme",
-            "File Icon Theme",
-            match crate::app::file_icon_theme::active(cx) {
-                FileIconTheme::AtomMaterial => "Atom Material Icons",
-                FileIconTheme::Material => "Material Icon Theme",
-            },
-            vec![
-                (
-                    PreferenceChoice::FileIcons(FileIconTheme::AtomMaterial),
-                    "Atom Material Icons",
-                ),
-                (
-                    PreferenceChoice::FileIcons(FileIconTheme::Material),
-                    "Material Icon Theme",
-                ),
-            ],
-            cx,
-        );
+        let choices = crate::app::file_icon_theme::choices(cx);
+        let current = crate::app::file_icon_theme::active(cx);
+        let name = choices
+            .iter()
+            .find(|(id, _)| id == current)
+            .map_or_else(|| tr("Atom Material Icons"), |(_, label)| label.clone());
+        let file_icons = h_flex()
+            .gap_2()
+            .child(preference_picker(
+                "settings-file-icon-theme",
+                "File Icon Theme",
+                name,
+                choices
+                    .into_iter()
+                    .map(|(id, label)| (PreferenceChoice::FileIcons(id), label))
+                    .collect(),
+                cx,
+            ))
+            .child(
+                Button::new("settings-import-file-icon-theme")
+                    .small()
+                    .label(tr("Import…"))
+                    .accessibility_label(tr("Import File Icon Theme…"))
+                    .disabled(
+                        crate::app::updates::busy(cx) || crate::app::file_icon_theme::importing(cx),
+                    )
+                    .on_click(|_, _, cx| crate::app::file_icon_theme::import(cx)),
+            )
+            .into_any_element();
         let languages = superfile_services::locale::available();
         let current = cx.global::<crate::app::LanguagePreference>().0.as_str();
         let label = languages
             .iter()
             .find(|(code, _)| *code == current)
             .map_or("Follow System", |(_, name)| *name);
-        let mut options = vec![(PreferenceChoice::Language("system"), "Follow System")];
+        let mut options = vec![(PreferenceChoice::Language("system"), tr("Follow System"))];
         options.extend(
             languages
                 .into_iter()
-                .map(|(code, name)| (PreferenceChoice::Language(code), name)),
+                .map(|(code, name)| (PreferenceChoice::Language(code), tr(name))),
         );
-        let language = preference_picker("settings-language", "Language", label, options, cx);
+        let language = preference_picker("settings-language", "Language", tr(label), options, cx);
         let color_scheme = h_flex()
             .gap_2()
             .child(
@@ -179,9 +191,21 @@ impl Workspace {
             .accessibility_label(superfile_services::locale::tr("Default File Types…"))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(DefaultApplications), cx))
             .into_any_element();
-        let code_theme = action_button("settings-code-theme", "Manage…")
-            .accessibility_label(superfile_services::locale::tr("Code Theme"))
-            .on_click(|_, window, cx| crate::views::code_themes::open(window, cx))
+        let code_theme = h_flex()
+            .gap_2()
+            .child(
+                action_button("settings-code-theme", "Manage…")
+                    .accessibility_label(superfile_services::locale::tr("Code Theme"))
+                    .on_click(|_, window, cx| crate::views::code_themes::open(window, cx)),
+            )
+            .child(
+                Button::new("settings-import-code-theme")
+                    .small()
+                    .label(tr("Import…"))
+                    .accessibility_label(tr("Import Code Theme…"))
+                    .disabled(crate::app::updates::busy(cx))
+                    .on_click(|_, window, cx| crate::views::code_themes::open_import(window, cx)),
+            )
             .into_any_element();
         let connections = action_button("settings-ssh", "Manage…")
             .accessibility_label(superfile_services::locale::tr("SSH Connections"))

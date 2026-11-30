@@ -257,11 +257,12 @@ pub fn save_appearance(value: Appearance) -> Result<()> {
     )
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum FileIconTheme {
     #[default]
     AtomMaterial,
     Material,
+    Imported(String),
 }
 
 impl FileIconTheme {
@@ -270,14 +271,22 @@ impl FileIconTheme {
     fn from_setting(value: Option<&str>) -> Self {
         match value {
             Some("material") => Self::Material,
+            Some(value)
+                if value.strip_prefix("local:").is_some_and(|id| {
+                    id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }) =>
+            {
+                Self::Imported(value[6..].to_owned())
+            }
             _ => Self::default(),
         }
     }
 
-    fn setting(self) -> &'static str {
+    fn setting(&self) -> String {
         match self {
-            Self::AtomMaterial => "atom-material",
-            Self::Material => "material",
+            Self::AtomMaterial => "atom-material".into(),
+            Self::Material => "material".into(),
+            Self::Imported(id) => format!("local:{id}"),
         }
     }
 }
@@ -295,11 +304,11 @@ fn file_icon_theme_in(db: &rusqlite::Connection) -> Result<FileIconTheme> {
 }
 
 pub fn save_file_icon_theme(theme: FileIconTheme) -> Result<()> {
-    save_file_icon_theme_in(&storage::open()?, theme)
+    save_file_icon_theme_in(&storage::open()?, &theme)
 }
 
-fn save_file_icon_theme_in(db: &rusqlite::Connection, theme: FileIconTheme) -> Result<()> {
-    set_setting(db, FileIconTheme::KEY, theme.setting())
+fn save_file_icon_theme_in(db: &rusqlite::Connection, theme: &FileIconTheme) -> Result<()> {
+    set_setting(db, FileIconTheme::KEY, &theme.setting())
 }
 
 const EDITOR_FONT_FAMILY_KEY: &str = "editor-font-family";
@@ -335,8 +344,12 @@ mod file_icon_theme_tests {
             file_icon_theme_in(&db).unwrap(),
             FileIconTheme::AtomMaterial
         );
-        for theme in [FileIconTheme::Material, FileIconTheme::AtomMaterial] {
-            save_file_icon_theme_in(&db, theme).unwrap();
+        for theme in [
+            FileIconTheme::Material,
+            FileIconTheme::Imported("a".repeat(64)),
+            FileIconTheme::AtomMaterial,
+        ] {
+            save_file_icon_theme_in(&db, &theme).unwrap();
             drop(db);
             db = storage::open_at(directory.path()).unwrap();
             assert_eq!(file_icon_theme_in(&db).unwrap(), theme);

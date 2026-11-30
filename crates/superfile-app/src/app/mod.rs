@@ -440,6 +440,11 @@ pub fn run() -> Result<()> {
     let reader_font_offset = superfile_services::preferences::reader_font_offset();
     let appearance = superfile_services::preferences::appearance();
     let file_icon_theme = superfile_services::preferences::file_icon_theme();
+    let imported_icon_themes =
+        superfile_services::file_icon_themes::load().unwrap_or_else(|error| {
+            log::warn!("Cannot load imported file icon themes: {error:#}");
+            Vec::new()
+        });
     let editor_font = superfile_services::preferences::editor_font_family();
     let imported_fonts = superfile_services::editor_fonts::load().unwrap_or_else(|error| {
         log::warn!("Cannot load imported editor fonts: {error:#}");
@@ -501,7 +506,7 @@ pub fn run() -> Result<()> {
         cx.set_global(AppearancePreference(appearance));
         theme::init(theme_preferences, theme_scheme, cx);
         code_theme::init(code_themes, cx);
-        file_icon_theme::init(file_icon_theme, cx);
+        file_icon_theme::init(file_icon_theme, imported_icon_themes, cx);
         editor_font::init(editor_font, imported_fonts, cx);
         apply_appearance(appearance, cx);
         cx.set_global(AppearanceSaveTask::default());

@@ -1,4 +1,5 @@
 //! File imports and persistent preferences for source editor palettes.
+mod vscode;
 use crate::storage;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -275,25 +276,47 @@ fn save_to(db: &rusqlite::Connection, library: &Library) -> Result<()> {
 }
 
 pub fn import(path: &Path) -> Result<Vec<Theme>> {
-    ensure!(path.is_file(), "Select a regular theme file");
-    let mut bytes = Vec::new();
-    File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "Code theme file exceeds 4 MiB");
+    let mut remaining = LIMIT;
     let extension = path
         .extension()
         .and_then(|suffix| suffix.to_str())
         .unwrap_or_default();
     match extension.to_ascii_lowercase().as_str() {
-        "json" => read_json(&bytes),
+        "json" | "jsonc" => {
+            let path = path.canonicalize()?;
+            let name = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("Code Theme");
+            let root = path.parent().context("Missing theme directory")?;
+            read_json_value(vscode::read_json(&path, root, &mut remaining, 0)?, name)
+        }
         "xccolortheme" | "dvtcolortheme" => {
             let name = path
                 .file_stem()
                 .and_then(|name| name.to_str())
                 .unwrap_or("Xcode");
-            Ok(vec![read_xcode(&bytes, name)?])
+            Ok(vec![read_xcode(
+                &read_resource(path, &mut remaining)?,
+                name,
+            )?])
         }
-        _ => anyhow::bail!("Expected a Zed or Superfile JSON theme or an Xcode .xccolortheme file"),
+        _ => anyhow::bail!("Expected a VS Code, Zed, Superfile, or Xcode code theme"),
     }
+}
+
+fn read_resource(path: &Path, remaining: &mut u64) -> Result<Vec<u8>> {
+    ensure!(path.is_file(), "Select a regular theme file");
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(*remaining + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= *remaining,
+        "Code theme resources exceed 4 MiB"
+    );
+    *remaining -= bytes.len() as u64;
+    Ok(bytes)
 }
 
 pub fn export(path: &Path, theme: Theme) -> Result<()> {
@@ -316,6 +339,10 @@ pub fn export(path: &Path, theme: Theme) -> Result<()> {
 fn read_json(bytes: &[u8]) -> Result<Vec<Theme>> {
     let value: Value =
         serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?;
+    read_json_value(value, "Code Theme")
+}
+
+fn read_json_value(value: Value, name: &str) -> Result<Vec<Theme>> {
     if value.get("superfile_code_theme").is_some() {
         let file: ThemeFile = serde_json::from_value(value)?;
         ensure!(
@@ -324,6 +351,13 @@ fn read_json(bytes: &[u8]) -> Result<Vec<Theme>> {
         );
         file.theme.validate()?;
         return Ok(vec![file.theme]);
+    }
+    if value.get("themes").is_none()
+        && ["colors", "tokenColors", "semanticTokenColors"]
+            .into_iter()
+            .any(|key| value.get(key).is_some())
+    {
+        return Ok(vec![vscode::convert(&value, name)?]);
     }
     let variants = value
         .get("themes")

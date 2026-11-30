@@ -4,9 +4,15 @@
 
 「设置 → 代码主题」默认按应用明暗外观使用 Xcode Light / Dark。还可以离线选择 Catppuccin Latte / Mocha 和 Rosé Pine Dawn / Moon。选中主题可预览源码配色，再应用到浅色外观、深色外观或两者。选择「跟随应用主题」可以使用当前应用主题的源码配色。已打开的源码视图会即时更新。走纯文本分页的代码文件使用基础编辑器配色。
 
-导入支持 Zed 主题家族 JSON、Xcode `.xccolortheme` / `.dvtcolortheme` 和 Superfile 导出的主题 JSON。导入后可以选取编辑器颜色或语法颜色、恢复单项、另存副本和导出。导入与另存会保留一份配色副本，浅色和深色选择会在重启后恢复。语法配色使用各语言已有的高亮分类。
+可从设置直接导入 VS Code 配色 JSON / JSONC、Zed 主题家族 JSON、Xcode `.xccolortheme` / `.dvtcolortheme` 和 Superfile 导出的主题 JSON。VS Code 主题支持同目录下的相对 `include`，并将编辑器配色及常见 TextMate 和语义令牌颜色映射到 Superfile 的高亮分类。导入后可以预览、应用到浅色或深色外观、调整颜色、另存副本和导出。主题和选中的外观会在重启后恢复。
 
 Xcode Light / Dark 采用 [vim-colors-xcode](https://github.com/lunacookies/vim-colors-xcode/tree/2329a3ed092b4f72e9361a94567a5431e36e7d9c) 的 Xcode 11 预设配色。其他预设来自 [Catppuccin for Zed](https://github.com/catppuccin/zed/tree/4314cb05c74d141b7962290a41d6087e8c0ad02f) 和 [Rosé Pine for Zed](https://github.com/rose-pine/zed/tree/1446d31a2eec6bee627883d523ec63ef5c78ec9b)。上游版权和许可证随 [LICENSE](../LICENSE) 分发。
+
+## 文件图标主题
+
+「设置 → 文件图标主题 → 导入」支持 [VS Code File Icon Theme](https://code.visualstudio.com/api/extension-guides/file-icon-theme) 的 JSON / JSONC 和包含图标主题的 `.vsix`。单独导入清单时，将相对引用的 SVG 和 PNG 放在清单目录或其子目录下。VSIX 从包内读取清单和图像。
+
+首个导入的主题会立即启用，包内其他主题会加入下拉列表。支持文件名、复合扩展名、文件夹展开图标及浅色变体。未匹配到可用的主题图像时使用内置 Atom Material Icons。导入后的资源保存在主题目录的 `file-icons/`，可以离线使用。
 
 ## Obsidian 社区主题配色
 

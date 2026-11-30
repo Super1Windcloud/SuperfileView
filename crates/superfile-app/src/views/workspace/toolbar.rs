@@ -411,6 +411,14 @@ mod tests {
             let picker = "settings-file-icon-theme";
             let label = format!("{}: {}", tr("File Icon Theme"), tr("Atom Material Icons"));
             assert_eq!(window.find(picker).label(), Some(label.as_str()));
+            assert_eq!(
+                window.find("settings-import-file-icon-theme").label(),
+                Some(tr("Import File Icon Theme…").as_str())
+            );
+            assert_eq!(
+                window.find("settings-import-code-theme").label(),
+                Some(tr("Import Code Theme…").as_str())
+            );
             window.click(picker, cx);
             let menu = window.within("popup-menu");
             assert_eq!(

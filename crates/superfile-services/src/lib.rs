@@ -12,6 +12,7 @@ pub mod drafts;
 pub mod editor_fonts;
 pub mod executables;
 pub mod file_associations;
+pub mod file_icon_themes;
 pub mod files;
 pub mod formats;
 mod fragmented_mp4;
