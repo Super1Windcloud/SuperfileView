@@ -255,10 +255,10 @@ impl Associations {
                         view.watch_confirmation(identifier, selected, read_handler, cx);
                     }
                     Ok(ChangeResult::ConfirmationPending { .. }) => {}
-                    Ok(ChangeResult::SystemSettingsRequired) => {
+                    Ok(ChangeResult::SystemSettingsRequired { url }) => {
                         view.status =
                             Some((WINDOWS_CONFIRMATION, format!("{identifier} → {name}")));
-                        cx.open_url("ms-settings:defaultapps");
+                        cx.open_url(&url);
                     }
                     Err(error) => view.change_error = Some(format!("{error:#}")),
                 }
@@ -332,12 +332,12 @@ impl Associations {
                             "Run a copy of Superfile that is registered with the system.",
                         ));
                     }
-                    Ok(BulkChangeResult::SystemSettingsRequired) => {
+                    Ok(BulkChangeResult::SystemSettingsRequired { url }) => {
                         view.status = Some((
                             "Choose Superfile in Windows Default Apps, set its file types, then refresh.",
                             String::new(),
                         ));
-                        cx.open_url("ms-settings:defaultapps");
+                        cx.open_url(&url);
                     }
                     Err(error) => view.change_error = Some(format!("{error:#}")),
                 }
@@ -654,7 +654,9 @@ mod tests {
         })
     }
     fn system(_: &str, _: &Application) -> anyhow::Result<ChangeResult> {
-        Ok(ChangeResult::SystemSettingsRequired)
+        Ok(ChangeResult::SystemSettingsRequired {
+            url: "ms-settings:defaultapps?registeredAppMachine=Alternate".into(),
+        })
     }
 
     #[gpui_kit::test]
@@ -724,7 +726,11 @@ mod tests {
                     "Some changes are pending. Refresh to check the current defaults."
                 );
                 assert!(["1", "2", "3"].iter().all(|count| summary.contains(count)));
-                panel.bulk_setter = || Ok(BulkChangeResult::SystemSettingsRequired);
+                panel.bulk_setter = || {
+                    Ok(BulkChangeResult::SystemSettingsRequired {
+                        url: "ms-settings:defaultapps?registeredAppUser=Superfile".into(),
+                    })
+                };
             });
         });
         cx.update_window(handle, |_, window, cx| {
@@ -733,7 +739,10 @@ mod tests {
         })
         .unwrap();
         cx.run_until_parked();
-        assert_eq!(cx.opened_url().as_deref(), Some("ms-settings:defaultapps"));
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("ms-settings:defaultapps?registeredAppUser=Superfile")
+        );
     }
 
     #[gpui_kit::test]
@@ -880,7 +889,10 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        assert_eq!(cx.opened_url().as_deref(), Some("ms-settings:defaultapps"));
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("ms-settings:defaultapps?registeredAppMachine=Alternate")
+        );
         cx.update(|cx| {
             view.update(cx, |view, cx| {
                 assert_eq!(view.status.as_ref().unwrap().0, WINDOWS_CONFIRMATION);

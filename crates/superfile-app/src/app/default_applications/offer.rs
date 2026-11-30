@@ -100,8 +100,8 @@ fn complete(offer: DefaultOffer, confirmed: bool, handle: AnyWindowHandle, cx: &
         let Some(change) = change else { return };
         cx.update(|cx| {
             let message = match change {
-                Ok(ChangeResult::SystemSettingsRequired) => {
-                    cx.open_url("ms-settings:defaultapps");
+                Ok(ChangeResult::SystemSettingsRequired { url }) => {
+                    cx.open_url(&url);
                     return;
                 }
                 Ok(ChangeResult::Applied(_)) => "Default application updated.",

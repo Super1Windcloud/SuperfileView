@@ -1,16 +1,22 @@
-//! Read registry type names, then ask the Windows Shell for effective user defaults.
+//! Register supported handlers and ask the Windows Shell for effective user defaults.
 #![allow(unsafe_code)]
 use super::*;
 use ::windows::{
     Win32::{
         System::Com::CoTaskMemFree,
-        UI::Shell::{ASSOC_FILTER_NONE, SHAssocEnumHandlers},
+        UI::Shell::{
+            ASSOC_FILTER_NONE, SHAssocEnumHandlers, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+            SHChangeNotify,
+        },
     },
     core::{PCWSTR, PWSTR},
 };
 use anyhow::{Context, ensure};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::PathBuf, ptr};
-use windows_registry::{CLASSES_ROOT, CURRENT_USER};
+use windows_registry::{CLASSES_ROOT, CURRENT_USER, LOCAL_MACHINE, Type};
+
+const REGISTERED_APPS: &str = r"Software\RegisteredApplications";
 
 fn owned_string(value: PWSTR) -> Option<String> {
     if value.is_null() {
@@ -60,9 +66,132 @@ pub(super) fn applications(identifier: &str, cancel: &Cancellation) -> Result<Ve
     Ok(result)
 }
 
-pub(super) fn set_default(_: &str, _: &Application) -> Result<ChangeResult> {
-    // Windows 8+ reserves default changes for its user-facing system UI.
-    Ok(ChangeResult::SystemSettingsRequired)
+pub(super) fn set_default(identifier: &str, application: &Application) -> Result<ChangeResult> {
+    Ok(ChangeResult::SystemSettingsRequired {
+        url: settings_url(registered_application(identifier, application)),
+    })
+}
+
+fn settings_url(target: Option<(bool, String)>) -> String {
+    let version = LOCAL_MACHINE
+        .open(r"Software\Microsoft\Windows NT\CurrentVersion")
+        .ok()
+        .and_then(|key| {
+            let build = key.get_string("CurrentBuildNumber").ok()?.parse().ok()?;
+            Some((build, key.get_u32("UBR").unwrap_or(0)))
+        });
+    super::windows_settings::default_apps_url(
+        version,
+        target
+            .as_ref()
+            .map(|(per_user, name)| (*per_user, name.as_str())),
+    )
+}
+
+fn registered_application(identifier: &str, application: &Application) -> Option<(bool, String)> {
+    let executable = application
+        .path
+        .as_deref()
+        .and_then(|path| path.canonicalize().ok());
+    for (per_user, hive) in [(true, CURRENT_USER), (false, LOCAL_MACHINE)] {
+        let Ok(registrations) = hive.open(REGISTERED_APPS) else {
+            continue;
+        };
+        let Ok(values) = registrations.values() else {
+            continue;
+        };
+        for (name, value) in values {
+            let Ok(capabilities) = String::try_from(value) else {
+                continue;
+            };
+            let Ok(prog_id) = hive
+                .open(format!(r"{capabilities}\FileAssociations"))
+                .and_then(|key| key.get_string(identifier))
+            else {
+                continue;
+            };
+            if application
+                .identifier
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&prog_id))
+                || executable.as_deref().is_some_and(|target| {
+                    query(&prog_id, 2)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|path| is_executable(Path::new(&path), target))
+                })
+            {
+                return Some((per_user, name));
+            }
+        }
+    }
+    None
+}
+
+fn is_executable(path: &Path, expected: &Path) -> bool {
+    path.canonicalize().is_ok_and(|path| {
+        path.to_string_lossy()
+            .eq_ignore_ascii_case(&expected.to_string_lossy())
+    })
+}
+
+pub(super) fn set_default_for_supported_types() -> Result<BulkChangeResult> {
+    let executable = std::env::current_exe()?;
+    let application = Application {
+        name: "Superfile".into(),
+        identifier: None,
+        path: Some(executable.clone()),
+    };
+    let target = match registered_application(".json", &application) {
+        Some(target) => target,
+        None => (true, register_portable(&executable)?),
+    };
+    Ok(BulkChangeResult::SystemSettingsRequired {
+        url: settings_url(Some(target)),
+    })
+}
+
+fn register_portable(executable: &Path) -> Result<String> {
+    let canonical = executable.canonicalize()?;
+    let identity = canonical
+        .to_str()
+        .context("Cannot register this executable path")?;
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(identity.to_ascii_lowercase().as_bytes())
+    );
+    let tag = &digest[..16];
+    let name = format!("Superfile Portable {tag}");
+    let prog_id = format!("Superfile.Portable.{tag}");
+    let capabilities = format!(r"Software\Superfile\Portable\{tag}\Capabilities");
+    let class_path = format!(r"Software\Classes\{prog_id}");
+    let executable = executable
+        .to_str()
+        .context("Cannot register this executable path")?;
+    // Declares this executable as an Open With candidate. Publish the app
+    // registration after its ProgID and capabilities are ready.
+    let class = CURRENT_USER.create(&class_path)?;
+    class.set_string("", "Superfile Document")?;
+    let open = class.create(r"shell\open")?;
+    open.set_string("FriendlyAppName", "Superfile Portable")?;
+    open.create("command")?
+        .set_string("", format!(r#""{executable}" "%1""#))?;
+    let declarations = CURRENT_USER.create(&capabilities)?;
+    declarations.set_string("ApplicationName", "Superfile Portable")?;
+    declarations.set_string("ApplicationDescription", "Desktop file viewer and editor")?;
+    let associations = declarations.create("FileAssociations")?;
+    for suffix in superfile_core::formats::WINDOWS_ASSOCIATION_SUFFIXES {
+        let extension = format!(".{suffix}");
+        associations.set_string(&extension, &prog_id)?;
+        CURRENT_USER
+            .create(format!(r"Software\Classes\{extension}\OpenWithProgids"))?
+            .set_bytes(&prog_id, Type::Other(0), &[])?;
+    }
+    CURRENT_USER
+        .create(REGISTERED_APPS)?
+        .set_string(&name, &capabilities)?;
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    Ok(name)
 }
 
 #[link(name = "Shlwapi")]
@@ -148,12 +277,7 @@ fn query(extension: &str, kind: u32) -> std::result::Result<Option<String>, i32>
 pub(super) fn offer_type(_: &Path, extension: &str) -> Result<Option<(String, Application)>> {
     let identifier = format!(".{extension}");
     let executable = std::env::current_exe()?.canonicalize()?;
-    let is_running_app = |path: &Path| {
-        path.canonicalize().is_ok_and(|path| {
-            path.to_string_lossy()
-                .eq_ignore_ascii_case(&executable.to_string_lossy())
-        })
-    };
+    let is_running_app = |path: &Path| is_executable(path, &executable);
     let current = query(&identifier, 2).map_err(|code| {
         anyhow::anyhow!(
             "Cannot check the Windows default handler: 0x{:08X}",

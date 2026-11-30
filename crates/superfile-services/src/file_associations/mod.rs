@@ -18,6 +18,8 @@ mod linux;
 mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod windows_settings;
 
 #[derive(Clone, Debug)]
 pub enum ChangeResult {
@@ -26,13 +28,15 @@ pub enum ChangeResult {
     ConfirmationPending {
         read_handler: fn(&str) -> Option<String>,
     },
-    SystemSettingsRequired,
+    SystemSettingsRequired {
+        url: String,
+    },
 }
 
 pub enum BulkChangeResult {
     Completed(Application, BulkChange),
     SuperfileNotRegistered,
-    SystemSettingsRequired,
+    SystemSettingsRequired { url: String },
 }
 
 #[derive(Default)]
@@ -133,7 +137,7 @@ pub fn set_default_for_supported_types() -> Result<BulkChangeResult> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     return platform::set_default_for_supported_types();
     #[cfg(windows)]
-    return Ok(BulkChangeResult::SystemSettingsRequired);
+    return platform::set_default_for_supported_types();
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     anyhow::bail!("System file associations are unavailable on this platform");
 }
