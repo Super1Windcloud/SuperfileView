@@ -5,6 +5,7 @@ mod context_menu;
 pub(crate) mod dialog_drag;
 pub mod explorer;
 mod minimap;
+pub(crate) mod prompt;
 mod reader;
 #[cfg(feature = "reader-measurements")]
 pub(crate) use reader::Reader;
@@ -38,7 +39,7 @@ fn accent(cx: &gpui_kit::App) -> gpui_kit::Hsla {
     crate::app::theme::accent(cx)
 }
 
-fn icon_button(
+pub(crate) fn icon_button(
     id: impl Into<gpui_kit::ElementId>,
     icon: gpui_kit::assets::IconName,
     label: String,

@@ -1,7 +1,7 @@
 use crate::app::updates::{Phase, State};
 use gpui_kit::{
     component::{
-        ActiveTheme, Disableable, WindowExt,
+        ActiveTheme, Disableable,
         button::{Button, ButtonVariants},
         v_flex,
     },
@@ -144,14 +144,6 @@ impl Render for SoftwareUpdate {
                         .on_click(move |_, _, cx| {
                             install.update(cx, |state, cx| state.install(cx))
                         }),
-                )
-            })
-            .when(phase == Phase::Ready, |view| {
-                view.child(
-                    Button::new("update-later")
-                        .ghost()
-                        .label(tr("Later"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
             })
             .when_some(artifact, |view, artifact| {

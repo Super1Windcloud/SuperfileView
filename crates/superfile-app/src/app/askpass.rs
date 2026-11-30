@@ -1,10 +1,10 @@
 //! OpenSSH authentication uses a small GPUI window on every platform.
 use gpui_kit::{
     component::{
-        TitleBar,
+        Disableable, TitleBar,
         button::{Button, ButtonVariants},
         h_flex,
-        input::{Input, InputEvent, InputState},
+        input::{Input, InputState},
         v_flex,
     },
     *,
@@ -16,21 +16,21 @@ struct Prompt {
     confirmation: bool,
     input: Entity<InputState>,
     answer: Rc<RefCell<Option<String>>>,
-    _submit: Subscription,
 }
 impl Prompt {
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    fn confirm(&mut self, cx: &mut Context<Self>) {
         *self.answer.borrow_mut() = Some(if self.confirmation {
             "yes".into()
         } else {
             self.input.read(cx).value().to_string()
         });
-        cx.quit();
+        cx.notify();
     }
 }
 impl Render for Prompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use superfile_services::locale::tr;
+        let confirmed = self.answer.borrow().is_some();
         v_flex()
             .size_full()
             .child(TitleBar::new().child("Superfile · SSH"))
@@ -40,14 +40,37 @@ impl Render for Prompt {
                     .p_4()
                     .gap_4()
                     .child(
-                        div()
-                            .id("ssh-question")
-                            .max_h(px(180.))
-                            .overflow_y_scroll()
-                            .whitespace_normal()
-                            .child(self.question.clone()),
+                        h_flex()
+                            .items_start()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("ssh-question")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .max_h(px(120.))
+                                    .overflow_y_scroll()
+                                    .whitespace_normal()
+                                    .child(self.question.clone()),
+                            )
+                            .child(
+                                crate::views::icon_button(
+                                    "ssh-auth-close",
+                                    gpui_kit::assets::IconName::X,
+                                    tr("Close"),
+                                )
+                                .ghost()
+                                .on_click(|_, window, _| window.remove_window()),
+                            ),
                     )
-                    .children((!self.confirmation).then(|| Input::new(&self.input)))
+                    .children(
+                        (!self.confirmation).then(|| Input::new(&self.input).disabled(confirmed)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(tr("Select Connect, then click × to send the SSH response.")),
+                    )
                     .child(
                         h_flex()
                             .justify_end()
@@ -55,13 +78,18 @@ impl Render for Prompt {
                             .child(
                                 Button::new("cancel")
                                     .label(tr("Cancel"))
-                                    .on_click(|_, _, cx| cx.quit()),
+                                    .disabled(!confirmed)
+                                    .on_click(cx.listener(|v, _, _, cx| {
+                                        v.answer.borrow_mut().take();
+                                        cx.notify();
+                                    })),
                             )
                             .child(
                                 Button::new("confirm")
                                     .primary()
                                     .label(tr("Connect"))
-                                    .on_click(cx.listener(|view, _, _, cx| view.submit(cx))),
+                                    .disabled(confirmed)
+                                    .on_click(cx.listener(|v, _, _, cx| v.confirm(cx))),
                             ),
                     ),
             )
@@ -90,19 +118,12 @@ pub(super) fn run() -> anyhow::Result<()> {
             if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| {
                     let input = cx.new(|cx| InputState::new(window, cx).masked(!confirmation));
-                    let submit =
-                        cx.subscribe_in(&input, window, |view: &mut Prompt, _, event, _, cx| {
-                            if matches!(event, InputEvent::PressEnter { .. }) {
-                                view.submit(cx);
-                            }
-                        });
                     input.update(cx, |input, cx| input.focus(window, cx));
                     Prompt {
                         question,
                         confirmation,
                         input,
                         answer: selected,
-                        _submit: submit,
                     }
                 })
             }) {
@@ -120,4 +141,44 @@ pub(super) fn run() -> anyhow::Result<()> {
     writeln!(output, "{selected}")?;
     output.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Prompt;
+    use gpui_kit::{
+        AppContext, TestAppContext, WindowOptions, component::input::InputState,
+        test::TestWindowExt,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    #[gpui_kit::test]
+    fn ssh_answer_can_be_revoked_before_clicking_close(cx: &mut TestAppContext) {
+        let answer = Rc::new(RefCell::new(None));
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Prompt {
+                    question: "Trust host?".into(),
+                    confirmation: true,
+                    input: cx.new(|cx| InputState::new(window, cx)),
+                    answer: answer.clone(),
+                })
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.press("escape", cx);
+            window.press("enter", cx);
+            assert!(answer.borrow().is_none());
+            window.click("confirm", cx);
+            assert_eq!(answer.borrow().as_deref(), Some("yes"));
+            window.click("cancel", cx);
+            assert!(answer.borrow().is_none());
+            window.click("ssh-auth-close", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| cx.windows().contains(&window)));
+    }
 }

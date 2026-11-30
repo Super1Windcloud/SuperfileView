@@ -244,7 +244,8 @@ pub(crate) fn set_appearance(
             cx.update(|cx| {
                 if let Some((_, handle)) = cx.global::<OpenWorkspaces>().0.last().cloned() {
                     let _ = handle.update(cx, |_, window, cx| {
-                        drop(window.prompt(
+                        drop(crate::views::prompt::open(
+                            window,
                             PromptLevel::Warning,
                             &superfile_services::locale::tr("Cannot remember appearance"),
                             Some(&format!("{error:#}")),
@@ -1462,12 +1463,14 @@ mod window_tests {
     fn canceling_quit_in_another_window_keeps_previously_approved_drafts(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
             crate::app::remote::init(Default::default(), cx);
             cx.set_global(OpenWorkspaces::default());
             cx.set_global(QuitSession::default());
             cx.bind_keys([KeyBinding::new("secondary-n", NewFile, None)]);
         });
         let mut views = Vec::new();
+        let mut handles = Vec::new();
         for text in ["first unsaved note", "second unsaved note"] {
             let (handle, view) = cx.update(|cx| {
                 let (handle, view) = gpui_kit::open_window(
@@ -1498,12 +1501,18 @@ mod window_tests {
             cx.run_until_parked();
             assert!(cx.update(|cx| view.read(cx).has_unsaved()));
             views.push(view);
+            handles.push(handle);
         }
         cx.update(request_quit);
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Don't Save");
+        cx.update_window(handles[0], |_, window, cx| {
+            window.click(("prompt-choice", 1usize), cx);
+            window.click("close", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(handles[1], |_, window, cx| window.click("close", cx))
+            .unwrap();
         cx.run_until_parked();
         cx.update(|cx| {
             assert!(!cx.global::<QuitSession>().0);

@@ -101,7 +101,8 @@ pub(crate) fn update(cx: &mut App, library: Library) {
             cx.update(|cx| {
                 if let Some(handle) = cx.active_window() {
                     let _ = handle.update(cx, |_, window, cx| {
-                        drop(window.prompt(
+                        drop(crate::views::prompt::open(
+                            window,
                             PromptLevel::Warning,
                             &superfile_services::locale::tr("Could not save code themes."),
                             Some(&format!("{error:#}")),

@@ -73,7 +73,6 @@ impl Workspace {
                             };
                             let left_text = left.read(cx).value().to_string();
                             let right_text = right.read(cx).value().to_string();
-                            window.close_dialog(cx);
                             crate::views::reader::show_text_comparison(
                                 tr("Compare open files…"),
                                 label.display().to_string(),
@@ -321,7 +320,6 @@ impl ContentSearch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.close_dialog(cx);
         let _ = self.workspace.update(cx, |workspace, cx| {
             workspace.open_path(path.clone(), window, cx);
             let anchor = format!(
@@ -465,7 +463,10 @@ impl Render for ContentSearch {
                                         .workspace
                                         .update(cx, |ws, cx| ws.apply_replacement(changes, w, cx))
                                     {
-                                        Ok(Ok(())) => w.close_dialog(cx),
+                                        Ok(Ok(())) => {
+                                            v.status = tr("Replacement applied");
+                                            cx.notify();
+                                        }
                                         Ok(Err(e)) | Err(e) => {
                                             v.status = e.to_string();
                                             cx.notify();

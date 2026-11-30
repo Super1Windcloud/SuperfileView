@@ -792,6 +792,23 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn ssh_dialog_keeps_the_form_until_its_close_icon_is_clicked(cx: &mut TestAppContext) {
+        let (handle, workspace) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            workspace.update(cx, |ws, cx| ws.show_remote(None, true, false, window, cx));
+            window.click("ssh-add", cx);
+            window.press("escape", cx);
+            window.click_at("dialog-0", gpui_kit::point(px(8.), px(80.)), cx);
+            assert!(window.try_find("ssh-save").is_some());
+            window.click("ssh-back", cx);
+            assert!(workspace.read(cx).remote_dialog.is_some());
+            window.click("ssh-close", cx);
+            assert!(workspace.read(cx).remote_dialog.is_none());
+        })
+        .unwrap();
+    }
+
     fn click_application_entry(label: &str, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
         window.click("application-menu", cx);
         let bounds = window.find("popup-menu").bounds();

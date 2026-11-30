@@ -315,7 +315,8 @@ impl CodeThemePanel {
             PromptButton::ok(tr("Remove")),
             PromptButton::cancel(tr("Cancel")),
         ];
-        let confirm = window.prompt(
+        let confirm = crate::views::prompt::open(
+            window,
             PromptLevel::Warning,
             &tr("Remove this code theme?"),
             None,

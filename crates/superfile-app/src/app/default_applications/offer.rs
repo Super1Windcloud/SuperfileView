@@ -71,7 +71,7 @@ pub(crate) fn enqueue(path: PathBuf, handle: AnyWindowHandle, cx: &mut App) {
                         PromptButton::ok(accept),
                         PromptButton::cancel(tr("Keep Current Default")),
                     ];
-                    Some(window.prompt(PromptLevel::Info, &title, Some(&message), &buttons, cx))
+                    Some(crate::views::prompt::open(window, PromptLevel::Info, &title, Some(&message), &buttons, cx))
                 }).ok().flatten()
             });
             if let Some(response) = response {

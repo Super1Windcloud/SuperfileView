@@ -3,7 +3,7 @@ use super::DocumentReader;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::{
     component::{
-        ActiveTheme, Disableable, Sizable, WindowExt,
+        ActiveTheme, Disableable, Sizable,
         button::Button,
         h_flex,
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -37,12 +37,16 @@ pub(super) fn open(
                 tr("Edit original document"),
                 cx,
             ))
-            .on_ok(|_, _, _| false)
             .on_cancel(move |_, _, cx| {
-                let form = accept_cancel.read(cx);
-                !form.saving && !form.field_changed(cx)
+                accept_cancel.update(cx, |form, cx| {
+                    if form.field_changed(cx) && !form.saving {
+                        form.error =
+                            Some(tr("Save or cancel the document field edit before closing."));
+                        cx.notify();
+                    }
+                    !form.saving && !form.field_changed(cx)
+                })
             })
-            .overlay_closable(false)
             .width((size.width - px(32.)).clamp(px(200.), px(720.)))
             .child(
                 div()
@@ -87,26 +91,7 @@ impl Form {
                 form.filter(cx);
             }
         });
-        let (cancel, guard) = Cancellation::task();
-        let work = cx
-            .background_executor()
-            .spawn(async move { office_edit::open(&path, &cancel) });
-        let load = cx.spawn(async move |form, cx| {
-            let _guard = guard;
-            let result = work.await;
-            let _ = form.update(cx, |form, cx| {
-                form.task = None;
-                match result {
-                    Ok(package) => {
-                        form.package = Some(Arc::new(package));
-                        form.load(0, cx);
-                    }
-                    Err(err) => form.error = Some(format!("{err:#}")),
-                }
-                cx.notify();
-            });
-        });
-        Self {
+        let mut form = Self {
             owner,
             package: None,
             part: None,
@@ -116,13 +101,42 @@ impl Form {
             value,
             visible: vec![],
             scroll: UniformListScrollHandle::new(),
-            task: Some(load),
+            task: None,
             saving: false,
             error: None,
             pending_input,
             _subscriptions: [subscription, value_subscription],
-        }
+        };
+        form.open_package(path, 0, cx);
+        form
     }
+
+    fn open_package(&mut self, path: PathBuf, at: usize, cx: &mut Context<Self>) {
+        self.package = None;
+        self.part = None;
+        self.selected = None;
+        self.pending_input.set(false);
+        let (cancel, guard) = Cancellation::task();
+        let work = cx
+            .background_executor()
+            .spawn(async move { office_edit::open(&path, &cancel) });
+        self.task = Some(cx.spawn(async move |form, cx| {
+            let _guard = guard;
+            let result = work.await;
+            let _ = form.update(cx, |form, cx| {
+                form.task = None;
+                match result {
+                    Ok(package) => {
+                        form.package = Some(Arc::new(package));
+                        form.load(at, cx);
+                    }
+                    Err(err) => form.error = Some(format!("{err:#}")),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn load(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(package) = self.package.clone() else {
             return;
@@ -212,14 +226,15 @@ impl Form {
             let _guard = (guard, authorization);
             let result = work.await;
             writing.set(false);
-            let _ = form.update_in(cx, |form, window, cx| {
+            let _ = form.update_in(cx, |form, _, cx| {
                 form.saving = false;
                 match result {
                     Ok(()) => {
                         if let Some(owner) = form.owner.upgrade() {
+                            let path = owner.read(cx).path.clone();
                             owner.update(cx, |doc, cx| doc.reload_office(cx));
+                            form.open_package(path, form.at, cx);
                         }
-                        window.close_dialog(cx);
                     }
                     Err(err) => form.error = Some(format!("{err:#}")),
                 }

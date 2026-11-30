@@ -120,7 +120,8 @@ impl Workspace {
                 "This item and its contents will be moved to the system trash. You can restore it from your file manager."
             )
         );
-        let response = window.prompt(
+        let response = crate::views::prompt::open(
+            window,
             PromptLevel::Warning,
             &title,
             Some(&detail),

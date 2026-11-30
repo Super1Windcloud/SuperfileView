@@ -264,7 +264,8 @@ impl Workspace {
         };
         let local = editor.map(|e| e.read(cx).text().clone());
         let prompt = (dirty && action == DiskAction::Reload).then(|| {
-            window.prompt(
+            crate::views::prompt::open(
+                window,
                 PromptLevel::Warning,
                 &tr("Reload and discard unsaved edits?"),
                 None,

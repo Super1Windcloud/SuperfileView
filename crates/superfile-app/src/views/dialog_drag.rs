@@ -17,6 +17,7 @@ const MIN_VISIBLE: Pixels = px(48.);
 
 pub(crate) struct DialogDrag {
     offset: Point<Pixels>,
+    drag_viewport: Option<Size<Pixels>>,
     /// Last painted handle bounds. Written from paint without notifying.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     session: Option<Session>,
@@ -33,6 +34,7 @@ impl Default for DialogDrag {
     fn default() -> Self {
         Self {
             offset: point(px(0.), px(0.)),
+            drag_viewport: None,
             bounds: Rc::new(Cell::new(Bounds::default())),
             session: None,
         }
@@ -40,11 +42,17 @@ impl Default for DialogDrag {
 }
 
 impl DialogDrag {
-    pub(crate) fn offset(&self) -> Point<Pixels> {
-        self.offset
+    pub(crate) fn offset(&self, viewport: Size<Pixels>) -> Point<Pixels> {
+        if self.drag_viewport == Some(viewport) {
+            self.offset
+        } else {
+            Point::default()
+        }
     }
 
-    fn begin(&mut self, position: Point<Pixels>) {
+    fn begin(&mut self, position: Point<Pixels>, viewport: Size<Pixels>) {
+        self.offset = self.offset(viewport);
+        self.drag_viewport = Some(viewport);
         self.session = Some(Session {
             start: position,
             origin_offset: self.offset,
@@ -97,7 +105,8 @@ fn clamped_offset(
     let visible_w = MIN_VISIBLE.min(size.width);
     let visible_h = MIN_VISIBLE.min(size.height);
     let min_x = DRAG_MARGIN + visible_w - size.width;
-    let max_x = (viewport.width - DRAG_MARGIN - visible_w).max(min_x);
+    // Leave room for the close icon beside the draggable title.
+    let max_x = (viewport.width - MIN_VISIBLE - size.width).max(min_x);
     let min_y = DRAG_MARGIN;
     let max_y = (viewport.height - DRAG_MARGIN - visible_h).max(min_y);
     let predicted = origin_bounds.origin + (requested - origin_offset);
@@ -126,8 +135,11 @@ pub(crate) fn open_with(
     build: impl Fn(Dialog, &mut Window, &mut App, &Entity<DialogDrag>) -> Dialog + 'static,
 ) {
     window.open_dialog(cx, move |dialog, window, cx| {
-        let offset = drag.read(cx).offset();
+        let offset = drag.read(cx).offset(window.viewport_size());
         build(dialog, window, cx, &drag)
+            .overlay_closable(false)
+            .keyboard(false)
+            .on_ok(|_, _, _| false)
             .left(offset.x)
             .top(offset.y)
     });
@@ -167,8 +179,10 @@ pub(crate) fn handle(
         } else {
             CursorStyle::OpenHand
         })
-        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-            pressed.update(cx, |drag, _| drag.begin(event.position));
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            pressed.update(cx, |drag, _| {
+                drag.begin(event.position, window.viewport_size())
+            });
         })
         .child(
             canvas(
@@ -235,6 +249,65 @@ mod tests {
         })
     }
 
+    #[gpui_kit::test]
+    fn only_the_close_icon_dismisses_the_top_dialog(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt;
+        let handle = host(cx);
+        cx.update_window(handle, |_, window, cx| {
+            super::open(window, cx, |dialog, _, _, _| dialog.title("First"));
+            super::open(window, cx, |dialog, _, _, _| dialog.title("Second"));
+            window.click_at("dialog-1", point(px(12.), px(72.)), cx);
+            window.press("escape", cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("dialog-1").is_some());
+            window.within("dialog-1").click("close", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(window.try_find("dialog-1").is_none());
+            window.click("close", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            assert!(!window.has_active_dialog(cx))
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn choosing_a_prompt_action_answers_once_and_keeps_the_dialog_open(cx: &mut TestAppContext) {
+        use gpui_kit::{PromptLevel, component::WindowExt};
+        let handle = host(cx);
+        cx.update_window(handle, |_, window, cx| {
+            let mut answer = crate::views::prompt::open(
+                window,
+                PromptLevel::Warning,
+                "Delete item?",
+                None,
+                &["Cancel", "Delete"],
+                cx,
+            );
+            window.press("escape", cx);
+            assert_eq!(answer.try_recv().unwrap(), None);
+            window.click(("prompt-choice", 1usize), cx);
+            assert_eq!(answer.try_recv().unwrap(), Some(1));
+            assert!(window.has_active_dialog(cx));
+            window.click("close", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            assert!(!window.has_active_dialog(cx))
+        })
+        .unwrap();
+    }
+
     #[test]
     fn threshold_and_viewport_clamp() {
         let mut drag = super::DialogDrag::default();
@@ -244,31 +317,35 @@ mod tests {
             size(px(200.), px(24.)),
         ));
         assert!(!drag.drag_to(point(px(2.), px(0.)), viewport));
-        drag.begin(point(px(0.), px(0.)));
+        drag.begin(point(px(0.), px(0.)), viewport);
         assert!(!drag.drag_to(point(px(2.), px(0.)), viewport));
-        assert_eq!(drag.offset(), point(px(0.), px(0.)));
+        assert_eq!(drag.offset(viewport), point(px(0.), px(0.)));
         assert!(!drag.end());
 
-        drag.begin(point(px(0.), px(0.)));
+        drag.begin(point(px(0.), px(0.)), viewport);
         assert!(drag.drag_to(point(px(30.), px(10.)), viewport));
-        assert_eq!(drag.offset(), point(px(30.), px(10.)));
+        assert_eq!(drag.offset(viewport), point(px(30.), px(10.)));
         // Height is 24px, so the whole handle stays inside. Width keeps 48px.
-        // max origin = (800 - 8 - 48, 600 - 8 - 24) = (744, 568)
-        // offset = that origin minus the handle origin (100, 80).
+        // The right edge has a 48px reserve for the close button.
         assert!(drag.drag_to(point(px(5000.), px(5000.)), viewport));
-        assert_eq!(drag.offset(), point(px(644.), px(488.)));
+        assert_eq!(drag.offset(viewport), point(px(452.), px(488.)));
         assert!(drag.drag_to(point(px(9000.), px(9000.)), viewport));
-        assert_eq!(drag.offset(), point(px(644.), px(488.)));
+        assert_eq!(drag.offset(viewport), point(px(452.), px(488.)));
         assert!(drag.drag_to(point(px(-10000.), px(-10000.)), viewport));
-        assert_eq!(drag.offset(), point(px(-244.), px(-72.)));
+        assert_eq!(drag.offset(viewport), point(px(-244.), px(-72.)));
         assert!(drag.end());
+        let smaller = size(px(420.), px(300.));
+        assert_eq!(drag.offset(smaller), Default::default());
+        drag.begin(point(px(30.), px(15.)), smaller);
+        assert_eq!(drag.offset(smaller), Default::default());
+        assert!(!drag.end());
         assert!(!drag.drag_to(point(px(10.), px(10.)), viewport));
 
         let mut unmeasured = super::DialogDrag::default();
         unmeasured.bounds.set(Bounds::default());
-        unmeasured.begin(point(px(0.), px(0.)));
+        unmeasured.begin(point(px(0.), px(0.)), viewport);
         assert!(unmeasured.drag_to(point(px(100.), px(80.)), viewport));
-        assert_eq!(unmeasured.offset(), point(px(100.), px(80.)));
+        assert_eq!(unmeasured.offset(viewport), point(px(100.), px(80.)));
     }
 
     #[gpui_kit::test]
@@ -312,7 +389,10 @@ mod tests {
                 first_origin,
                 "the dialog behind keeps its own offset"
             );
-            assert_eq!(second.read(cx).offset(), point(px(80.), px(40.)));
+            assert_eq!(
+                second.read(cx).offset(window.viewport_size()),
+                point(px(80.), px(40.))
+            );
 
             let from = window.find(second_id.clone()).bounds().center();
             window.drag(from, from + point(px(5000.), px(5000.)), cx);

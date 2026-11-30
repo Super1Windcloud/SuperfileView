@@ -238,7 +238,8 @@ fn save(cx: &mut App) {
                     .and_then(|workspaces| workspaces.0.last().cloned())
                 {
                     let _ = handle.update(cx, |_, window, cx| {
-                        drop(window.prompt(
+                        drop(crate::views::prompt::open(
+                            window,
                             PromptLevel::Warning,
                             &superfile_services::locale::tr("Cannot remember theme settings"),
                             Some(&format!("{error:#}")),

@@ -27,6 +27,7 @@ pikru = "=1.2.1"
 graphviz-pure = "=1.2.0"
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 log = "0.4"
+futures-channel = "0.3"
 superfile-core.workspace = true
 superfile-services.workspace = true
 gpui-kit.workspace = true

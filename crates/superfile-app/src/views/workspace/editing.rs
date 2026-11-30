@@ -514,7 +514,7 @@ impl Workspace {
                     Ok(Ok(Some(path))) => {
                         if !superfile_services::files::is_text_save_path(&path) {
                             superfile_services::telemetry::file_event("save_format_rejected", &path, []);
-                            let response = view.update_in(cx, |_, window, cx| window.prompt(
+                            let response = view.update_in(cx, |_, window, cx| crate::views::prompt::open(window,
                                 PromptLevel::Info,
                                 &superfile_services::locale::tr("Choose a text filename"),
                                 Some(&superfile_services::locale::tr("This note contains plain text. Use .txt, .md or a source-code extension; changing its name does not create a Word document, PDF or image.")),
@@ -721,7 +721,8 @@ impl Workspace {
             return;
         };
         let prompt = superfile_services::locale::tr("Save changes before closing?");
-        let response = window.prompt(
+        let response = crate::views::prompt::before_closing(
+            window,
             PromptLevel::Warning,
             &prompt,
             Some(&title),
@@ -1035,8 +1036,10 @@ mod tests {
         })
         .unwrap();
         cx.run_until_parked();
-        assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer("Cancel");
+        cx.update_window(handle, |_, window, cx| {
+            window.click("close", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| view.read(cx).tabs.len()), 1);
         assert!(cx.update(|cx| view.read(cx).has_unsaved()));

@@ -1,159 +1,75 @@
-# Superfile
+<p align="center"><img src="assets/branding/superfile.png" width="80" height="80" alt=""></p>
+<h1 align="center">Superfile</h1>
+<p align="center">A desktop file viewer and editor for Windows, macOS, and Linux.</p>
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> &nbsp; | &nbsp; <a href="https://github.com/Super1Windcloud/SuperfileView/releases/latest">Download</a> · <a href="docs/format-catalog.md">File formats</a> · <a href="LICENSE">MIT license</a></p>
 
-**English** | [简体中文](README.zh-CN.md)
+Open a folder and keep its notes, code, spreadsheets, and PDFs in one tab bar. Preview a file from the tree, pin it with a double-click, and return to your place when you reopen the workspace.
 
-A document workspace built with Rust and shared gpui-kit components, targeting Windows, macOS, and Linux.
+[![Superfile on macOS displaying the Tide Atlas Markdown notebook with its file tree, table, task list, and Mermaid diagram](docs/images/superfile-workspace.png)](docs/images/superfile-workspace.png)
 
-Superfile brings files, source code, documents, images, and structured data into one workspace. It is under active development; the implementation and platform acceptance are tracked in [PLAN.md](PLAN.md) and the [current feature status](docs/support.md).
+| Edit source | Explore a table |
+| :--- | :--- |
+| [![Rust source with syntax highlighting, line numbers, and a minimap in the dark editor](docs/images/superfile-editor.png)](docs/images/superfile-editor.png) | [![Coastal survey measurements opened as a six-column CSV table](docs/images/superfile-table.png)](docs/images/superfile-table.png) |
+| Switch from the field guide to its Rust data model. The minimap keeps long files navigable. | Open the survey CSV as a grid. Double-click a cell to edit it, or switch back to source. |
 
-Author: **superwindcloud**.
+*Captured on macOS with the same sample folder. Click any screenshot for the full-size view.*
 
-## Design
+## Download and open a file
 
-- Shared GPUI readers and controls across desktop platforms.
-- Official, locked crates.io dependencies; no `vendor` directory or framework source patches.
-- Background file I/O, cancellable jobs, paged data, and retained reader state.
-- Independent Superfile application data and cache directories.
-- Local diagnostic logs, with no remote telemetry transport; [static-manifest application updates](docs/updates.md) without a client token.
+Choose a package from the [latest release](https://github.com/Super1Windcloud/SuperfileView/releases/latest).
 
-The application does not use Swift, Quick Look, or WebView-based readers. Markdown interactions use the public plugin API; Mermaid diagrams are rendered by a Rust engine. HTML is displayed with TextView and does not execute scripts.
+| Platform | Installer | Portable package |
+| --- | --- | --- |
+| Windows x64 | NSIS `-setup.exe` | `.zip` |
+| macOS Apple Silicon | `.dmg` | `.tar.gz` app bundle |
+| Linux x64 | `.deb` | `.tar.gz` |
 
-## Implementation status
+Launch Superfile and choose **Open File** or **Open Folder** from the start page. The application menu at the top right also works with the sidebar hidden. To open files from your system file manager by default, go to **Settings → Default File Types**. [File associations](docs/file-associations.md)
 
-Open **Supported File Formats** from the application menu or Settings to search supported extensions, previews, and editing capabilities.
+## What you can do
 
-| Area | Current implementation |
+| Files | In the workspace |
 | --- | --- |
-| Workspace | File tree, multiple folders, tabs, navigation, recent workspaces, and session state |
-| Appearance | Configurable accent (purple by default), Obsidian foundation palettes, and [community theme browsing, downloads, and color-variable mapping](docs/themes.md) |
-| Language | English and Simplified Chinese; follow the system or switch instantly in Settings → Language, with the selection saved between launches |
-| Text and source | Basic editing, syntax highlighting, find/replace, automatic and explicit saving, and drafts |
-| Documents and data | Markdown/HTML views, structured data, CSV/TSV tables, transactional SQLite cell edits, and OpenAPI indexes |
-| Images and books | Raster images, SVG, GIF, electronic books, and outline/graph readers |
-| Office | Document previews and in-place edits to supported DOCX/PPTX/XLSX/XLSM/ODT/ODS/ODP fields |
-| PDF | On-demand page images from an immutable private snapshot, text search and selection, bookmarks, and page navigation |
-| Archives | ZIP, TAR, and common compressed streams |
+| Text, source code, JSON | Edit with highlighting and find/replace. JSON opens as source and also offers an editable tree. For large JSON files up to 150 MB, the read-only source view supports full-text search, line navigation, and a minimap. |
+| Markdown, HTML, PDF | Read Markdown tables, task lists, and Mermaid diagrams. Preview HTML with scripts disabled. Search and select PDF text, navigate bookmarks, and restore your page. |
+| Office and structured data | Edit supported text and cells in DOCX, PPTX, XLSX, XLSM, ODT, ODS, and ODP. Edit CSV/TSV fields and write SQLite cell changes in a transaction. |
+| Media, books, and archives | View images, SVGs, GIFs, ebooks, and diagrams. Browse ZIP and TAR archives. |
+| Local folders and SSH | Search across local files and preview replacements. Compare edits with the version on disk. Opt in to editing remote text and save manually to an SFTP server supporting atomic replacement. |
 
-Windows builds and basic startup have been verified locally. macOS startup and the update dialog have also been inspected. Build workflows cover Windows x64, macOS ARM64, and Linux x64; Linux native execution and installation/update acceptance across platforms remain pending.
+**Settings → Files** controls temporary previews, default views, read-only opening, and save timing. You can also change interface and editor font sizes, import fonts and themes, and switch between English and Simplified Chinese. **Supported File Formats** in the application menu lists the available reader and editing actions for each extension. [Theme guide](docs/themes.md) · [Feature status and limitations](docs/support.md)
 
-Settings → Default File Types opens a searchable dialog showing system file types, descriptions, and their current default applications. Each application cell opens a dropdown of registered compatible apps. macOS/Linux apply the selection and read back the system default; Windows opens system Settings for user confirmation and requires a refresh afterward. Discovery runs in the background, supports refresh/cancellation, and reports incomplete reads. This also works during development. See [system file associations](docs/file-associations.md).
+## Build from source
 
-The top-right application menu provides File and View actions, Settings, community themes, default file types, keyboard shortcuts, updates, and About on all three platforms. It remains accessible on the start page, with the sidebar collapsed, and in file fullscreen. Native macOS menus share the same action definitions. Menu navigation has automated coverage and macOS smoke testing; Windows/Linux visual acceptance remains pending.
-
-The workspace home groups quick actions, Recent Files, and Recent Folders into compact lists. Local opens are remembered across launches; reopening moves an item to the top. Each list initially shows five entries with Show more, and keeps up to 200 entries. Right-click an entry to open it in another window or remove only its history record. Existing workspace roots and saved local file tabs are imported once; multi-folder and SSH workspaces remain available separately. History uses the shared application database in both Debug and Release.
-
-The published 0.x releases remain under active development. Scan OCR, protected-document editing, Office formula recalculation and additional media codec coverage remain open. The format catalog lists candidate routes, not a guarantee of complete support. See [feature status](docs/support.md) for details.
-
-In Settings → Files, choose default views, read-only opening, temporary file-tree previews and save timing. View → Find in files searches local text and previews replacements. File → Inspect current file opens its details and raw bytes. Remote text editing requires an explicit opt-in and a manual save to an SFTP server supporting atomic replacement.
-
-## Build and run
-
-Install Rust, Python 3, and the native tools for your platform:
-
-| Platform | Build requirements |
-| --- | --- |
-| Windows | MSVC Rust toolchain, Visual Studio C++ Build Tools, a Windows SDK, and CMake |
-| macOS | Xcode Command Line Tools |
-| Linux | Native development libraries listed in the [build workflow](.github/workflows/build.yml) |
-
-A working graphics driver and a graphical desktop session are required to open the application.
+Install Rust and Python 3. On macOS, install the Xcode Command Line Tools. On Windows, use MSVC Rust, the Visual Studio C++ Build Tools, a Windows SDK, and CMake. Linux needs the native libraries listed in the [build workflow](.github/workflows/build.yml). Running the app requires a graphical desktop.
 
 ```sh
 cargo run --locked -p superfile
-cargo run --locked -p superfile -- /absolute/path/to/file-or-folder
+cargo run --locked -p superfile -- /path/to/file-or-folder
 ```
 
-Debug uses incremental compilation and skips debug symbols. For a debugger session, run `cargo --config 'profile.dev.debug=2' run --locked -p superfile`. Release keeps level-3 optimization and ThinLTO, with parallel code generation for the application crate. Run `cargo build --release --locked -p superfile --timings` to measure a release build.
+On Windows, pass a quoted path such as `'C:\Users\name\Documents'` in PowerShell. Intel Macs can build from source. Linux release packages are built on Ubuntu 24.04. Windows packages are unsigned and macOS bundles are ad-hoc signed.
 
-Windows example:
+<details>
+<summary><strong>Development, checks, and releases</strong></summary>
 
-```powershell
-cargo run --locked -p superfile -- 'C:\Users\name\Documents'
-```
-
-Build artifacts are stored in the project's `target/` directory. User data and caches use platform directories under `Superfile`. For isolated development or validation, set `SUPERFILE_DATA_DIR` and `SUPERFILE_CACHE_DIR` to absolute paths.
-
-Downloaded themes use the same home-relative `.superfile/themes/` directory on Windows, macOS, and Linux, shared by Debug and Release builds. The theme browser shows the path and can open the folder. An explicit `SUPERFILE_DATA_DIR` override places themes in its `themes/` subdirectory. See [theme storage and migration](docs/themes.md).
-
-Application artwork comes from `assets/branding/superfile-source.png`, the left document/magnifier icon in the supplied reference. Its [source and extraction prompt](assets/branding/icon-source.json) are recorded alongside it. Run `NODE_PATH=/path/to/node_modules node scripts/render-icons.mjs` with the optional `sharp` package to generate PNG, SVG, and Windows ICO assets; macOS also generates ICNS. Normal builds use the committed resources directly.
-On macOS, startup sets the Dock icon from the embedded ICNS, including direct `cargo run` launches without an `.app` bundle.
-
-For macOS file-association testing, build the separately identified **Superfile Debug.app** with `python3 scripts/package/macos/bundle.py --debug` and open the resulting bundle once. The picker reads the applications registered with Launch Services.
-
-## Tag releases
-
-From the Superfile checkout, use `just` with Git, Rust, and `uv` (Python 3.11+):
+Superfile uses Rust and shared gpui-kit controls. The core crate holds document and session models, services handle parsing and background I/O, and the app crate owns the interface. Diagnostic logs stay local. [Architecture](docs/architecture.md) · [Implementation plan](PLAN.md)
 
 ```sh
-just publish-plan           # Preview the next patch release
-just publish                # Publish the next stable patch
-just publish minor          # Increment minor and reset patch to zero
-just publish major          # Increment major and reset minor and patch to zero
-just publish v1.2.3         # Or publish an explicit stable version
-just publish-resume v1.2.3  # Continue an existing tag after an interruption
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+python3 scripts/check-locales.py
+python3 scripts/check-architecture.py
 ```
 
-Use `just publish-plan minor` or `just publish-plan major` to check the target version. `just publish` runs the workspace checks, commits the version and lockfile, pushes `main` and the tag atomically, waits for GitHub Actions, verifies all release assets, and synchronizes Hyperscoop. The default Hyperscoop checkout is `~/demo/hyperscoop` when that directory exists, otherwise a `hyperscoop` directory next to this repository. Set `SUPERFILE_HYPERSCOOP` to use another location with its bucket submodule initialized. Git uses the repositories' configured credentials. The public GitHub reads can also use an existing `GH_TOKEN` to avoid anonymous rate limits. If Actions fails, rerun the failed workflow before resuming the same tag.
+Debug builds use incremental compilation. To include debug symbols, run `cargo --config 'profile.dev.debug=2' run --locked -p superfile`. Build artifacts live in `target/`. Set absolute `SUPERFILE_DATA_DIR` and `SUPERFILE_CACHE_DIR` paths for an isolated run. Downloaded themes normally live in `~/.superfile/themes/` across builds.
 
-To trigger the packaging workflow manually, push the workflow and packaging scripts first, then tag that commit:
+For macOS file-association testing, run `python3 scripts/package/macos/bundle.py --debug` and open **Superfile Debug.app** once. Normal builds use the committed [application artwork](assets/branding/icon-source.json).
 
-```sh
-git tag v0.0.3
-git push origin v0.0.3
-```
+Maintainers can preview a release with `just publish-plan` and publish with `just publish` using Git, Rust, and uv (Python 3.11+). The release task validates all six packages, publishes checksums and the update manifest, and synchronizes Hyperscoop. Resume an interrupted release with `just publish-resume vX.Y.Z`. [Release commands](justfile) · [Package workflow](.github/workflows/build.yml) · [Update protocol](docs/updates.md)
 
-The [release workflow](.github/workflows/build.yml) accepts tags such as `v1.2.3`, `1.2.3`, and `v1.2.3-rc.1`. Prerelease tags create GitHub Prereleases. CI synchronizes only workspace package versions in its own Cargo manifest and lockfile, so the application's version matches the tag without updating external dependencies or writing changes back to the repository.
+</details>
 
-| Target | Release assets |
-| --- | --- |
-| Windows x64 | NSIS `-setup.exe` installer and portable `.zip` |
-| Linux x64 | `.deb` installer and portable `.tar.gz` |
-| macOS Apple Silicon | ARM64 `.dmg` installer and `.tar.gz` application bundle |
+## Credits and license
 
-Tag builds use Rust 1.99.1 and restore a cache when GitHub Actions has a matching entry. Run the local checks before pushing a tag manually. The tag workflow validates the version, compiles Release binaries, packages and validates artifacts, and uploads the release. Workspace tests, Clippy, formatting and repository audits are development checks outside this publishing workflow. Publication requires all builds and all six packages to succeed. It adds `SHA256SUMS.txt` and `latest.json` (8 assets in total), generates release notes, uploads the assets to the matching GitHub Release, and verifies uploaded names and sizes. A failed platform blocks publication. Only the publish job has `contents: write`; it uses GitHub's automatic [`GITHUB_TOKEN`](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token), with no additional PAT required.
-
-Automated releases publish macOS Apple Silicon packages; Intel macOS can still be built and packaged manually from source. This matrix applies to tags created after the workflow change; v0.0.4 keeps its original four-target workflow.
-
-Linux packages are built on Ubuntu 24.04; `.deb` dependencies are derived from the binary, and portable archives still require compatible system libraries and graphics drivers. Windows code signing and Apple Developer ID signing/notarization are not configured; macOS bundles receive an ad-hoc signature. Confirm the first remote run in GitHub Actions; failed jobs can be rerun there.
-
-Check the packaging helpers locally (Python 3.11 or later):
-
-```sh
-python -m unittest discover -s scripts/package -p 'test_*.py' -v
-```
-
-Packagers require the exact binary under `target/<target>/release/` and never fall back to debug or another architecture. `SUPERFILE_DIST_DIR` isolates package output; `SUPERFILE_PACKAGE_BINARY` is an explicit input override for local packaging smoke tests and is not set by the workflow.
-
-## Application updates
-
-The updater uses [`gpui-updater-core`](https://github.com/AprilNEA/gpui-updater) with a static [latest.json](https://github.com/Super1Windcloud/SuperfileView/releases/latest/download/latest.json), without GitHub API calls or an embedded token. By default, every launch checks for a newer stable version, downloads and verifies it in the background, then prompts the user to restart and update or defer. The application menu and Settings → Application → Software Update let users reopen the dialog, check manually, and disable startup updates. Installation requires confirmation and saved workspace changes. Development builds and package-manager installations can download the archive for manual use. See [update behavior and release protocol](docs/updates.md).
-
-## Checks
-
-```sh
-python scripts/check-locales.py
-python scripts/check-architecture.py
-cargo fmt --all -- --check
-cargo check --locked --workspace --all-targets
-cargo test --locked -p superfile-core --lib search::tests
-cargo test --locked -p superfile-services --test portable_documents
-```
-
-These checks cover the selected code paths; they do not replace native UI acceptance on each platform. Tag workflows produce release installers and portable packages; signing and notarization limits are described above.
-
-## Project layout
-
-```text
-crates/
-  superfile-core/       Document, table, graph, search, and session models
-  superfile-services/   File I/O, parsing, paging, saving, and background services
-  superfile-app/        The superfile executable and gpui-kit interface
-assets/                Icons, format catalog, locales, and reader resource policy
-scripts/               Build helpers and static checks
-```
-
-See [architecture](docs/architecture.md) and [implementation plan](PLAN.md) for module boundaries and remaining work. These detailed development documents are currently maintained in Chinese.
-
-## Origin and license
-
-Parts of the Rust parsing and reading logic originate from [Glim](https://github.com/glimapp/glim), based on commit `c8a135f7964417c6e674b1a6678ce77fe7a11516`. Superfile evolves independently and retains the reused code's [MIT license and copyright notice](LICENSE). Third-party dependencies retain their respective licenses.
+Maintained by **superwindcloud**. Parts of the Rust parsing and reading logic derive from [Glim](https://github.com/glimapp/glim) at commit `c8a135f7964417c6e674b1a6678ce77fe7a11516`. The project retains its [MIT license and copyright notice](LICENSE). Third-party dependencies carry their own licenses.

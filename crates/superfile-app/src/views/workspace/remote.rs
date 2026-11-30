@@ -38,6 +38,7 @@ pub(super) struct RemoteDialog {
     connection: Connection,
     session: Option<Session>,
     tested_session: Option<Session>,
+    opened_folder: Option<(Session, FolderSnapshot)>,
     fields: Vec<Entity<InputState>>,
     path: Entity<InputState>,
     entries: Vec<superfile_core::DirectoryEntry>,
@@ -109,6 +110,7 @@ impl RemoteDialog {
             connection: Connection::default(),
             session: None,
             tested_session: None,
+            opened_folder: None,
             fields,
             path,
             entries: Vec::new(),
@@ -151,8 +153,13 @@ impl RemoteDialog {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.task = None;
         self.feedback_task = None;
+        let opened = self.opened_folder.take();
+        let add = self.add_folder;
         let _ = self.owner.update(cx, |workspace, cx| {
             workspace.remote_dialog = None;
+            if let Some((session, folder)) = opened {
+                workspace.receive_remote_folder(session, folder, add, window, cx);
+            }
             window.focus(&workspace.focus, cx);
             cx.notify();
         });
@@ -476,8 +483,6 @@ impl RemoteDialog {
                 view.busy = false;
                 match result {
                     Ok((root, entries)) => {
-                        let owner = view.owner.clone();
-                        let add = view.add_folder;
                         if let Some(connection) = cx
                             .global_mut::<Connections>()
                             .catalog
@@ -488,16 +493,8 @@ impl RemoteDialog {
                             connection.last_directory = Some(root.clone());
                         }
                         persist(cx);
-                        view.close(window, cx);
-                        let _ = owner.update(cx, |workspace, cx| {
-                            workspace.receive_remote_folder(
-                                session,
-                                FolderSnapshot { root, entries },
-                                add,
-                                window,
-                                cx,
-                            )
-                        });
+                        view.opened_folder = Some((session, FolderSnapshot { root, entries }));
+                        window.focus(&view.modal_focus, cx);
                     }
                     Err(error) => view.message = Some(error.to_string()),
                 }
@@ -516,7 +513,8 @@ impl RemoteDialog {
             cx.notify();
             return;
         }
-        let prompt = window.prompt(
+        let prompt = crate::views::prompt::open(
+            window,
             PromptLevel::Warning,
             &tr("Delete SSH connection?"),
             Some(&tr(
@@ -647,6 +645,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.remote_dialog.is_some() {
+            return;
+        }
         let owner = cx.entity().downgrade();
         let dialog = cx
             .new(|cx| RemoteDialog::new(owner, Mode::Connections, !manage, add_folder, window, cx));
@@ -663,6 +664,9 @@ impl Workspace {
         cx.notify();
     }
     pub(crate) fn add_remote_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.remote_dialog.is_some() {
+            return;
+        }
         let owner = cx.entity().downgrade();
         let dialog = cx.new(|cx| RemoteDialog::new(owner, Mode::Edit, true, false, window, cx));
         dialog.update(cx, |view, cx| view.edit(Connection::default(), window, cx));

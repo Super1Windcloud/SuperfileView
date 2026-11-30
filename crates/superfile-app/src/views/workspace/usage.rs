@@ -1,7 +1,7 @@
 //! Foreground occupancy, not attention: no input contents or local target identity
 //! leave this module. Segments stop at loading, prompts and window deactivation.
 use super::{Tab, Workspace, header::Target};
-use gpui_kit::*;
+use gpui_kit::{component::WindowExt, *};
 use std::time::{Duration, Instant};
 use superfile_services::telemetry::{self, Property, flag, number, text};
 
@@ -82,7 +82,7 @@ impl Workspace {
             telemetry::track("foreground_segment", props);
         }
     }
-    pub(super) fn update_usage(&mut self, window: &Window, cx: &App) {
+    pub(super) fn update_usage(&mut self, window: &mut Window, cx: &mut App) {
         let enabled = cx
             .try_global::<crate::app::telemetry::Telemetry>()
             .is_some_and(|t| t.consent.usage);
@@ -93,6 +93,8 @@ impl Workspace {
         if !self.is_visible_workspace(cx)
             || !window.is_window_active()
             || window.has_active_prompt()
+            || window.has_active_dialog(cx)
+            || self.remote_dialog.is_some()
             || self.loading
             || self.picking
         {

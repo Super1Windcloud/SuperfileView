@@ -1,14 +1,14 @@
 //! Field edits go through the same editor and undo history as source typing.
 use gpui_kit::{
     component::{
-        WindowExt,
+        Disableable, WindowExt,
         button::Button,
         input::{EditorState, Textarea, TextareaState},
         notification::Notification,
     },
     *,
 };
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 use superfile_core::resources::TextSnapshot;
 use superfile_services::locale::tr;
 
@@ -28,21 +28,33 @@ pub(super) fn dialog(
     });
     let focus = input.clone();
     let apply = Rc::new(apply);
+    let submitted = Rc::new(Cell::new(false));
     crate::views::dialog_drag::open(window, cx, move |dialog, _, cx, drag| {
         let field = input.clone();
         let apply = apply.clone();
+        let submitted = submitted.clone();
         dialog
             .title(crate::views::dialog_drag::title(drag, tr(title), cx))
             .width(px(500.))
-            .child(Textarea::new(&input).aria_label(tr(title)))
-            .on_ok(|_, _, _| false)
+            .child(
+                Textarea::new(&input)
+                    .aria_label(tr(title))
+                    .disabled(submitted.get()),
+            )
             .footer(
                 Button::new("apply-field-value")
-                    .label(tr("Apply"))
+                    .label(tr(if submitted.get() { "Done" } else { "Apply" }))
+                    .disabled(submitted.get())
                     .on_click(move |_, window, cx| {
+                        if submitted.get() {
+                            return;
+                        }
                         let value = field.read(cx).value();
                         match apply(&value, window, cx) {
-                            Ok(()) => window.close_dialog(cx),
+                            Ok(()) => {
+                                submitted.set(true);
+                                window.refresh();
+                            }
                             Err(err) => window
                                 .push_notification(Notification::error(format!("{err:#}")), cx),
                         }
@@ -157,6 +169,8 @@ mod tests {
                 host.read(cx).editor.read(cx).value().as_ref(),
                 "😀,\"中文,2\"\nother,1\n"
             );
+            window.render_frame(cx);
+            window.click("close", cx);
         })
         .unwrap();
         cx.run_until_parked();

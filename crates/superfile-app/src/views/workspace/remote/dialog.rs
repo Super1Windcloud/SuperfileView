@@ -70,26 +70,11 @@ impl RemoteDialog {
         })
     }
 
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode != Mode::Directories && self.blocked() {
-            self.dismiss_feedback(window, cx);
-            return;
-        }
-        self.task = None;
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_feedback(window, cx);
         self.tested_session = None;
-        self.busy = false;
-        if (self.mode == Mode::Edit && !self.open_after_save)
-            || (self.mode == Mode::Directories && !self.add_folder)
-        {
-            self.mode = Mode::Connections;
-            self.message = None;
-            self.message_success = false;
-            self.feedback_task = None;
-            window.focus(&self.modal_focus, cx);
-            cx.notify();
-        } else {
-            self.close(window, cx);
-        }
+        self.mode = Mode::Connections;
+        cx.notify();
     }
 
     fn dismiss_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -111,6 +96,7 @@ impl RemoteDialog {
             .id("ssh-feedback-overlay")
             .absolute()
             .inset_0()
+            .top(px(56.))
             .rounded(cx.theme().radius_lg)
             .bg(cx.theme().background.opacity(0.94))
             .occlude()
@@ -413,13 +399,15 @@ impl RemoteDialog {
                             ),
                     )
                     .child(div().flex_1())
-                    .child(
-                        Button::new("ssh-cancel")
-                            .disabled(self.blocked())
-                            .outline()
-                            .label(tr("Cancel"))
-                            .on_click(cx.listener(|view, _, window, cx| view.cancel(window, cx))),
-                    )
+                    .when(!self.open_after_save, |bar| {
+                        bar.child(
+                            Button::new("ssh-back")
+                                .outline()
+                                .label(tr("Back"))
+                                .disabled(self.blocked())
+                                .on_click(cx.listener(|view, _, window, cx| view.back(window, cx))),
+                        )
+                    })
                     .child(
                         primary_button(
                             "ssh-save",
@@ -689,12 +677,14 @@ impl RemoteDialog {
                                 .child(self.target_directory(cx).display().to_string()),
                         ),
                     )
-                    .child(
-                        Button::new("ssh-cancel")
-                            .outline()
-                            .label(tr("Cancel"))
-                            .on_click(cx.listener(|view, _, window, cx| view.cancel(window, cx))),
-                    )
+                    .when(!self.add_folder, |bar| {
+                        bar.child(
+                            Button::new("ssh-back")
+                                .outline()
+                                .label(tr("Back"))
+                                .on_click(cx.listener(|view, _, window, cx| view.back(window, cx))),
+                        )
+                    })
                     .child(
                         primary_button(
                             "ssh-open-folder",
@@ -758,21 +748,27 @@ impl RemoteDialog {
 
 impl Render for RemoteDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.mode {
-            Mode::Connections => self.render_connections(cx),
-            Mode::Edit => self.render_form(window, cx),
-            Mode::Directories => self.render_directories(window, cx),
+        let body = if let Some((_, folder)) = &self.opened_folder {
+            v_flex()
+                .gap_2()
+                .child(folder.root.display().to_string())
+                .child(tr("Folder ready. Close this dialog to view it."))
+                .into_any_element()
+        } else {
+            match self.mode {
+                Mode::Connections => self.render_connections(cx),
+                Mode::Edit => self.render_form(window, cx),
+                Mode::Directories => self.render_directories(window, cx),
+            }
         };
-        let dialog = cx.entity().downgrade();
-        let offset = self.drag.read(cx).offset();
+        let offset = self.drag.read(cx).offset(window.viewport_size());
         let drag = self.drag.clone();
         gpui_kit::base::Dialog::new(cx)
             .focus_handle(self.modal_focus.clone())
+            .close_on_escape(false)
             .close_on_backdrop_press(false)
             .on_ok(|_, _, _| false)
-            .request_close(move |_, window, cx| {
-                let _ = dialog.update(cx, |view, cx| view.cancel(window, cx));
-            })
+            .on_cancel(|_, _, _| false)
             .backdrop(div().size_full().bg(cx.theme().overlay))
             .popup(
                 v_flex()
@@ -808,20 +804,13 @@ impl Render for RemoteDialog {
                                     ),
                                 ),
                             )
-                            .when(self.mode == Mode::Connections, |header| {
-                                header.child(
-                                    crate::views::icon_button(
-                                        "ssh-close",
-                                        IconName::X,
-                                        tr("Close"),
-                                    )
+                            .child(
+                                crate::views::icon_button("ssh-close", IconName::X, tr("Close"))
                                     .ghost()
-                                    .disabled(self.blocked())
                                     .on_click(
-                                        cx.listener(|view, _, window, cx| view.cancel(window, cx)),
+                                        cx.listener(|view, _, window, cx| view.close(window, cx)),
                                     ),
-                                )
-                            }),
+                            ),
                     )
                     .child(
                         div()

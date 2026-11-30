@@ -82,7 +82,8 @@ fn downloaded_update_waits_for_existing_dialog_and_can_be_deferred(cx: &mut Test
     cx.update_window(handle, |_, window, cx| {
         assert!(window.has_active_dialog(cx));
         window.render_frame(cx);
-        window.click("update-later", cx);
+        window.click("close", cx);
+        window.render_frame(cx);
         assert!(!window.has_active_dialog(cx));
         assert_eq!(model.read(cx).phase, Phase::Ready);
     })

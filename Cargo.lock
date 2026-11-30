@@ -8740,6 +8740,7 @@ dependencies = [
  "ashpd",
  "d2-render",
  "embed-resource",
+ "futures-channel",
  "gpui-kit",
  "graphviz-pure",
  "image",

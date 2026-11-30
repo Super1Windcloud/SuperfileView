@@ -173,7 +173,8 @@ fn show_error(title: &str, error: anyhow::Error, cx: &mut App) {
     log::warn!("{title}: {error:#}");
     if let Some(handle) = cx.active_window() {
         let _ = handle.update(cx, |_, window, cx| {
-            drop(window.prompt(
+            drop(crate::views::prompt::open(
+                window,
                 PromptLevel::Warning,
                 &tr(title),
                 Some(&format!("{error:#}")),
