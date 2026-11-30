@@ -262,7 +262,7 @@ impl Reader {
         }
         SessionTab::File {
             path: self.document.path.clone(),
-            preview: self.mode() == superfile_core::ReaderMode::Preview,
+            preview: !self.is_json() && self.mode() == superfile_core::ReaderMode::Preview,
         }
     }
 

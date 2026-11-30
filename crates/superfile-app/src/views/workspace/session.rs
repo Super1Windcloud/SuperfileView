@@ -113,7 +113,7 @@ impl Workspace {
             }
         };
         if let SessionTab::File { preview, .. } = descriptor {
-            reader.set_preview(*preview, cx);
+            reader.restore_session_preview(*preview, cx);
         }
         reader.set_word_wrap(self.word_wrap, window, cx);
         reader.set_editing_locked(self.editing_locked, cx);
@@ -283,11 +283,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let text = dir.path().join("note.txt");
         let markdown = dir.path().join("note.md");
+        let json = dir.path().join("data.json");
         let missing = dir.path().join("removed.txt");
         let incoming = dir.path().join("incoming.txt");
         for (path, data) in [
             (&text, "note"),
             (&markdown, "# Title"),
+            (&json, "{ \"key\": 1 }"),
             (&incoming, "new file"),
         ] {
             std::fs::write(path, data).unwrap();
@@ -305,11 +307,11 @@ mod tests {
                 view.restore_update_session(
                     WorkspaceSession {
                         roots: Vec::new(),
-                        tabs: [&text, &markdown, &missing]
+                        tabs: [&text, &markdown, &json, &missing]
                             .into_iter()
                             .map(|path| SessionTab::File {
                                 path: path.clone(),
-                                preview: false,
+                                preview: path == &json,
                             })
                             .collect(),
                         active: Some(1),
@@ -327,14 +329,18 @@ mod tests {
             let view = view.read(cx);
             assert_eq!(
                 view.readers().map(|r| &r.document.path).collect::<Vec<_>>(),
-                vec![&incoming, &text, &markdown, &missing]
+                vec![&incoming, &text, &markdown, &json, &missing]
             );
             assert_eq!(view.active, Some(0));
             assert_eq!(
                 view.tabs[2].as_reader().unwrap().mode(),
                 superfile_core::ReaderMode::Source
             );
-            assert!(view.tabs[3].as_reader().unwrap().is_unavailable());
+            assert_eq!(
+                view.tabs[3].as_reader().unwrap().mode(),
+                superfile_core::ReaderMode::Source
+            );
+            assert!(view.tabs[4].as_reader().unwrap().is_unavailable());
             assert!(!view.loading);
         });
     }

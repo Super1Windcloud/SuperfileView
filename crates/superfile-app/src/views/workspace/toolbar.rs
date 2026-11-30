@@ -386,6 +386,10 @@ mod tests {
             for old_button in ["reader-preview", "reader-source", "word-wrap"] {
                 assert!(window.try_find(old_button).is_none());
             }
+            assert_eq!(
+                view.read(cx).active_reader().unwrap().mode(),
+                ReaderMode::Source
+            );
             window.click("reader-view-menu", cx);
             assert_eq!(
                 window.within("popup-menu").find(0usize).label(),
@@ -395,6 +399,12 @@ mod tests {
                 window.within("popup-menu").find(2usize).label(),
                 Some(tr("JSON tree").as_str())
             );
+            window.within("popup-menu").click(2usize, cx);
+            assert_eq!(
+                view.read(cx).active_reader().unwrap().mode(),
+                ReaderMode::Preview
+            );
+            window.click("reader-view-menu", cx);
             assert_eq!(
                 window.within("popup-menu").find(5usize).label(),
                 Some(tr("Word wrap · Source view").as_str())

@@ -240,7 +240,6 @@ impl Workspace {
             match kind {
                 "html" => prefs.html_preview = preview,
                 "csv" => prefs.csv_preview = preview,
-                "json" => prefs.json_preview = preview,
                 _ => prefs.markdown_preview = preview,
             }
             let previous = prefs.preview_save_task.take();

@@ -165,7 +165,7 @@ impl Reader {
         self.projection.as_ref().is_some_and(Projection::is_openapi)
     }
     pub(super) fn restore_default_preview(&mut self, cx: &mut App) {
-        if self.projection.is_none() {
+        if self.projection.is_none() || self.is_json() {
             return;
         }
         let preview = match self.preview_preference() {
@@ -175,9 +175,6 @@ impl Reader {
             Some("csv") => cx
                 .try_global::<crate::app::ReaderPreferences>()
                 .is_none_or(|prefs| prefs.csv_preview),
-            Some("json") => cx
-                .try_global::<crate::app::ReaderPreferences>()
-                .is_none_or(|prefs| prefs.json_preview),
             Some("markdown") | None => cx
                 .try_global::<crate::app::ReaderPreferences>()
                 .is_none_or(|prefs| prefs.markdown_preview),
@@ -192,7 +189,7 @@ impl Reader {
             return Some("html");
         }
         if self.is_json() {
-            return Some("json");
+            return None;
         }
         if self.is_csv() {
             return Some("csv");
@@ -211,6 +208,10 @@ impl Reader {
                 self.renderer,
                 Renderer::Markup(_) | Renderer::Paged { html: Some(_), .. }
             )
+    }
+    pub(crate) fn restore_session_preview(&mut self, preview: bool, cx: &mut App) {
+        // Old sessions may have saved the JSON tree merely because it was the default.
+        self.set_preview(preview && !self.is_json(), cx);
     }
     pub fn set_preview(&mut self, preview: bool, cx: &mut App) {
         if !preview && superfile_services::diagnostics::failure(&self.document.path).is_some() {

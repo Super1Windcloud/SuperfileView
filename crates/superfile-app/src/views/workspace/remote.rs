@@ -1005,7 +1005,7 @@ impl Workspace {
                                         content, window, cx,
                                     );
                                 reader.set_remote(remote, path, cx);
-                                reader.set_preview(preview, cx);
+                                reader.restore_session_preview(preview, cx);
                                 reader.report_opened("restore");
                                 restored.push(reader);
                             }
@@ -1018,7 +1018,7 @@ impl Workspace {
                                     cx,
                                 );
                                 reader.set_remote(remote, path, cx);
-                                reader.set_preview(preview, cx);
+                                reader.restore_session_preview(preview, cx);
                                 reader.report_opened("restore");
                                 restored.push(reader);
                             }

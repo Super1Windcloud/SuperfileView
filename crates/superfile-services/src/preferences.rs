@@ -373,7 +373,7 @@ fn save_accent_color_in(db: &rusqlite::Connection, color: AccentColor) -> Result
 
 fn preview_key(kind: &str) -> Result<String> {
     anyhow::ensure!(
-        matches!(kind, "html" | "markdown" | "csv" | "json"),
+        matches!(kind, "html" | "markdown" | "csv"),
         "Unknown preview preference"
     );
     Ok(format!("{kind}-view"))
@@ -607,10 +607,10 @@ mod preview_mode_tests {
     use super::*;
 
     #[test]
-    fn preview_mode_defaults_to_preview_for_all_previewable_kinds() {
+    fn persisted_preview_modes_default_to_preview() {
         let directory = tempfile::tempdir().unwrap();
         let db = storage::open_at(directory.path()).unwrap();
-        for kind in ["html", "markdown", "csv", "json"] {
+        for kind in ["html", "markdown", "csv"] {
             assert!(preview_mode_in(&db, kind).unwrap(), "{kind}");
             set_setting(&db, &preview_key(kind).unwrap(), "source").unwrap();
             assert!(!preview_mode_in(&db, kind).unwrap(), "{kind} source");

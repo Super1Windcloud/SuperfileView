@@ -441,7 +441,7 @@ mod editing_tests {
     }
 
     #[gpui_kit::test]
-    fn all_previewable_formats_default_to_preview(cx: &mut TestAppContext) {
+    fn previewable_documents_and_tables_default_to_preview(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         for (name, sample) in [
             ("sample.md", "# Title\n"),
@@ -450,8 +450,6 @@ mod editing_tests {
             ("sample.tsv", "a\tb\n1\t2\n"),
             ("sample.gpx", "<gpx><wpt lat=\"1\" lon=\"2\"/></gpx>"),
             ("sample.kml", "<kml><Document/></kml>"),
-            ("sample.json", "{\"key\":\"value\"}"),
-            ("sample.jsonc", "{// comment\n\"key\": 1}"),
             ("sample.ipynb", "{\"cells\":[],\"metadata\":{}}"),
             ("sample.org", "* Heading\n"),
             ("sample.adoc", "= Heading\n"),
@@ -485,6 +483,36 @@ mod editing_tests {
                     super::ReaderMode::Preview,
                     "{name} should default to preview mode"
                 );
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn json_formats_open_with_the_original_text(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, original) in [
+            ("sample.json", "{ \"z\": 1.0, \"a\": 2 }\n"),
+            ("sample.jsonc", "{// comment\n\"key\": 1,}\n"),
+            ("sample.json5", "{ key: 'value', }\n"),
+        ] {
+            let path = dir.path().join(name);
+            let (_, view) = open(cx, |window, cx| {
+                Reader::new(
+                    Document {
+                        kind: DocumentKind::from_path(&path),
+                        path: path.clone(),
+                        text: original.into(),
+                    },
+                    window,
+                    cx,
+                )
+            });
+            cx.update(|cx| {
+                let reader = &view.read(cx).0;
+                assert!(reader.is_json());
+                assert!(reader.can_preview());
+                assert_eq!(reader.mode(), super::ReaderMode::Source);
+                assert_eq!(reader.editor().unwrap().read(cx).value().as_ref(), original);
             });
         }
     }
