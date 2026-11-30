@@ -122,7 +122,7 @@ After the required checks, verify startup from the existing workspace with the n
 cargo run --locked -p superfile
 ```
 
-- Startup verification is part of delivery, including documentation and configuration tasks. A plain launch can forward to an existing Superfile instance and activate its window. If the launch would take focus, keep that instance running, verify the built executable in the background with `cargo run --locked -p superfile -- --version`, and report that the GUI startup was not rerun. Use headless GPUI tests for UI behavior when relevant.
+- Startup verification is part of delivery, including documentation and configuration tasks. A plain launch can forward to an existing Superfile instance and activate its window. If the launch would take focus, keep that instance running and verify the built executable in the background with `cargo run --locked -p superfile -- --version`. Report this as a version check and explain the focus constraint. Use headless GPUI tests for UI behavior when relevant.
 - Use the user's current path configuration. Do not inject isolated data/cache paths for this normal launch, since that would conceal storage differences between Debug and Release. Explicit user requests for isolation or for skipping startup take precedence.
 - Keep the launched application available for review. If a previous instance started by this task must be replaced, close only that instance gracefully; never kill unrelated or user-started processes.
 - Verify compilation and startup, inspect startup failures, and report the result accurately. A running process alone does not establish visual or Windows/Linux runtime acceptance. If startup cannot complete, report the blocker instead of silently omitting the launch.
