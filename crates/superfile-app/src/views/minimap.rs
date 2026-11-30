@@ -9,6 +9,19 @@ use gpui_kit::{
 };
 use std::{cell::Cell, rc::Rc};
 
+const RAIL_START: Pixels = px(96.);
+// The Windows GPUI backend maps open and closed hands to the default arrow.
+const THUMB_CURSOR: CursorStyle = if cfg!(target_os = "windows") {
+    CursorStyle::PointingHand
+} else {
+    CursorStyle::OpenHand
+};
+const DRAG_CURSOR: CursorStyle = if cfg!(target_os = "windows") {
+    CursorStyle::ResizeUpDown
+} else {
+    CursorStyle::ClosedHand
+};
+
 /// An overview of the virtual list's currently loaded rows.
 #[derive(Default)]
 pub(crate) struct ScrollMinimap {
@@ -26,14 +39,13 @@ fn begin_drag(
     active: &Cell<Option<MinimapDrag>>,
     bounds: Bounds<Pixels>,
     position: Point<Pixels>,
-    viewport: Option<(f32, f32)>,
+    viewport: (f32, f32),
+    has_rail: bool,
 ) -> Option<MinimapDrag> {
-    let drag = if let Some(viewport) = viewport
-        && position.x >= bounds.origin.x + px(96.)
-    {
+    let drag = if has_rail && viewport.1 < 1. && position.x >= bounds.origin.x + RAIL_START {
         let thumb = rail_thumb(bounds, viewport);
-        let grab = position.y - bounds.origin.y - thumb.top;
-        if grab >= px(0.) && grab <= thumb.height {
+        if thumb.hit_bounds(bounds).contains(&position) {
+            let grab = position.y - bounds.origin.y - thumb.top;
             active.set(Some(MinimapDrag::Rail { grab }));
             return None;
         }
@@ -52,10 +64,13 @@ fn track_drag(
     active: &Rc<Cell<Option<MinimapDrag>>>,
     seek: impl Fn(Point<Pixels>, MinimapDrag, &mut App) + Clone + 'static,
 ) {
+    if active.get().is_some() {
+        window.set_window_cursor_style(DRAG_CURSOR);
+    }
     // Window capture receives the remaining drag even outside the minimap.
     let moved = active.clone();
     let seek_move = seek.clone();
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         if phase.capture()
             && let Some(drag) = moved.get()
         {
@@ -64,16 +79,18 @@ fn track_drag(
                 cx.stop_propagation();
             } else {
                 moved.set(None);
+                window.refresh();
             }
         }
     });
     let released = active.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase.capture()
             && event.button == MouseButton::Left
             && let Some(drag) = released.take()
         {
             seek(event.position, drag, cx);
+            window.refresh();
             cx.stop_propagation();
         }
     });
@@ -120,12 +137,19 @@ impl ScrollMinimap {
         let bounds_cell = self.bounds.clone();
         let foreground = cx.theme().muted_foreground.opacity(0.45);
         let viewport = cx.theme().primary.opacity(0.12);
+        let current_viewport = move || {
+            scroll_viewport(
+                scroll.bounds().size.height,
+                scroll.max_offset().y,
+                scroll.offset().y,
+            )
+        };
+        let prepaint_viewport = current_viewport.clone();
         div()
             .id("minimap")
             .w(px(110.))
             .h_full()
             .flex_shrink_0()
-            .cursor_pointer()
             .bg(cx.theme().background)
             .border_l_1()
             .border_color(cx.theme().border)
@@ -137,21 +161,32 @@ impl ScrollMinimap {
                         pressed_scroll.max_offset().y,
                         pressed_scroll.offset().y,
                     );
+                    if viewport.1 >= 1. {
+                        return;
+                    }
                     if let Some(drag) = begin_drag(
                         &down_dragging,
                         pressed_bounds.get(),
                         event.position,
-                        Some(viewport),
+                        viewport,
+                        true,
                     ) {
                         down(event.position, drag);
+                    }
+                    if down_dragging.get().is_some() {
                         cx.notify();
                     }
                 }),
             )
             .child(
                 canvas(
-                    move |bounds, _, _| bounds_cell.set(bounds),
-                    move |bounds, _, window, cx| {
+                    move |bounds, window, _| {
+                        bounds_cell.set(bounds);
+                        let viewport = prepaint_viewport();
+                        (viewport.1 < 1.).then(|| minimap_hitboxes(window, bounds, Some(viewport)))
+                    },
+                    move |bounds, hitboxes, window, cx| {
+                        paint_cursors(window, hitboxes);
                         let seek = seek.clone();
                         let owner = owner.clone();
                         track_drag(window, &dragging, move |position, drag, cx| {
@@ -162,11 +197,7 @@ impl ScrollMinimap {
                         paint_rows(window, bounds, rows, height, foreground, |index| {
                             row_at(index, cx)
                         });
-                        let start_and_length = scroll_viewport(
-                            scroll.bounds().size.height,
-                            scroll.max_offset().y,
-                            scroll.offset().y,
-                        );
+                        let start_and_length = current_viewport();
                         paint_viewport(window, bounds, height, start_and_length, viewport);
                         paint_rail(window, bounds, start_and_length, foreground);
                     },
@@ -255,6 +286,41 @@ struct RailThumb {
     travel: Pixels,
 }
 
+impl RailThumb {
+    fn hit_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds::new(
+            bounds.origin + point(RAIL_START, self.top),
+            size((bounds.size.width - RAIL_START).max(px(0.)), self.height),
+        )
+    }
+}
+
+fn minimap_hitboxes(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    rail_viewport: Option<(f32, f32)>,
+) -> (Hitbox, Option<Hitbox>) {
+    let overview = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+    let thumb = rail_viewport
+        .filter(|viewport| viewport.1 < 1.)
+        .map(|viewport| {
+            window.insert_hitbox(
+                rail_thumb(bounds, viewport).hit_bounds(bounds),
+                HitboxBehavior::Normal,
+            )
+        });
+    (overview, thumb)
+}
+
+fn paint_cursors(window: &mut Window, hitboxes: Option<(Hitbox, Option<Hitbox>)>) {
+    if let Some((overview, thumb)) = hitboxes {
+        window.set_cursor_style(CursorStyle::PointingHand, &overview);
+        if let Some(thumb) = thumb {
+            window.set_cursor_style(THUMB_CURSOR, &thumb);
+        }
+    }
+}
+
 fn rail_thumb(bounds: Bounds<Pixels>, (start, length): (f32, f32)) -> RailThumb {
     let height = (bounds.size.height * length)
         .max(px(24.))
@@ -277,7 +343,7 @@ fn paint_rail(window: &mut Window, bounds: Bounds<Pixels>, viewport: (f32, f32),
     if viewport.1 < 1. {
         window.paint_quad(fill(
             Bounds::new(
-                bounds.origin + point(px(99.), thumb.top),
+                bounds.origin + point(RAIL_START + px(3.), thumb.top),
                 size(px(8.), thumb.height),
             ),
             color,
@@ -442,6 +508,7 @@ impl Render for Minimap {
         let bounds_cell = self.bounds.clone();
         let dragging = self.dragging.clone();
         let owner = cx.entity().downgrade();
+        let prepaint_owner = owner.clone();
         let preview = self.preview;
         let colors = (!preview).then_some(self.code_colors).flatten();
         let (background, foreground) =
@@ -454,27 +521,43 @@ impl Render for Minimap {
             .id("minimap")
             .w(px(110.))
             .h_full()
-            .cursor_pointer()
             .bg(background)
             .border_l_1()
             .border_color(cx.theme().border)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &MouseDownEvent, _, cx| {
-                    let viewport = (!view.preview).then(|| view.viewport(cx));
-                    if let Some(drag) =
-                        begin_drag(&view.dragging, view.bounds.get(), event.position, viewport)
-                    {
+                    let viewport = view.viewport(cx);
+                    if view.preview && viewport.1 >= 1. {
+                        return;
+                    }
+                    if let Some(drag) = begin_drag(
+                        &view.dragging,
+                        view.bounds.get(),
+                        event.position,
+                        viewport,
+                        !view.preview,
+                    ) {
                         view.seek(event.position, drag, cx);
+                    }
+                    if view.dragging.get().is_some() {
+                        cx.notify();
                     }
                 }),
             )
             .child(
                 canvas(
-                    move |bounds, _, _| {
+                    move |bounds, window, cx| {
                         bounds_cell.set(bounds);
+                        let viewport = prepaint_owner.upgrade()?.read(cx).viewport(cx);
+                        // The source editor lays out extra rows outside the viewport.
+                        // Its visible row range can include the whole file before it fits.
+                        (!preview || viewport.1 < 1.).then(|| {
+                            minimap_hitboxes(window, bounds, (!preview).then_some(viewport))
+                        })
                     },
-                    move |bounds, _, window, cx| {
+                    move |bounds, hitboxes, window, cx| {
+                        paint_cursors(window, hitboxes);
                         let owner_drag = owner.clone();
                         track_drag(window, &dragging, move |position, drag, cx| {
                             let _ = owner_drag.update(cx, |view, cx| view.seek(position, drag, cx));

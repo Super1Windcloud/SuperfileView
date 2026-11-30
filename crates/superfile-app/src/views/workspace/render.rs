@@ -403,6 +403,7 @@ impl Render for Workspace {
                                         // Keep the visible line inset, but use the full drag band for double clicks.
                                         div()
                                             .id("workspace-sidebar-resize-handle")
+                                            .cursor_col_resize()
                                             .flex()
                                             .justify_center()
                                             .w(px(9.))

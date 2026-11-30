@@ -159,6 +159,34 @@ impl SourceReader {
                 cx,
             );
         });
+        let line_number_cursor = (!self.edit.is_readonly()).then(|| {
+            let editor_state = editor_state.clone();
+            div().absolute().inset_0().child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let state = editor_state.read(cx);
+                        let text_origin = state.range_to_bounds(&(0..0))?.left();
+                        let gutter_width = text_origin - state.text_bounds()?.left();
+                        // GPUI reserves 22 px at the right of the gutter before
+                        // the fold icon. Keep its hitbox free of the arrow cursor.
+                        let right = state.input_bounds().left() + gutter_width - px(22.);
+                        let width = right.min(bounds.right()) - bounds.left();
+                        (width > px(0.)).then(|| {
+                            window.insert_hitbox(
+                                Bounds::new(bounds.origin, size(width, bounds.size.height)),
+                                HitboxBehavior::Normal,
+                            )
+                        })
+                    },
+                    |_, hitbox, window, _| {
+                        if let Some(hitbox) = hitbox {
+                            window.set_cursor_style(CursorStyle::Arrow, &hitbox);
+                        }
+                    },
+                )
+                .size_full(),
+            )
+        });
         let content = gpui_kit::component::h_flex()
             .size_full()
             .font_family("Menlo")
@@ -175,6 +203,7 @@ impl SourceReader {
                     .h_full()
                     .overflow_hidden()
                     .child(editor)
+                    .children(line_number_cursor)
                     // Hide the duplicate vertical rail, not the horizontal scroll track.
                     .child(
                         div()
@@ -183,6 +212,7 @@ impl SourceReader {
                             .bottom_0()
                             .right_0()
                             .w(px(12.))
+                            .cursor_default()
                             .bg(paper),
                     ),
             )

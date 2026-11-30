@@ -1,7 +1,8 @@
 use gpui_kit::{
+    assets::IconName,
     base::input::{DiagnosticColors, HighlightStyleResolver, InputEditorStyle},
     component::{
-        ActiveTheme,
+        ActiveTheme, Icon,
         highlighter::HighlightTheme,
         input::{Editor, EditorState},
     },
@@ -9,6 +10,7 @@ use gpui_kit::{
 };
 use std::{
     collections::BTreeMap,
+    rc::Rc,
     sync::{Arc, LazyLock},
 };
 use superfile_services::code_themes::{self, Appearance, Color, Library};
@@ -230,7 +232,21 @@ impl Palette {
                     .copied()
                     .unwrap_or(self.background()),
             ),
-            fold_icon_renderer: None,
+            fold_icon_renderer: Some(Rc::new(|index, folded| {
+                div()
+                    .id(("themed-fold-icon", index))
+                    .size(px(14.))
+                    .cursor_pointer()
+                    .child(
+                        Icon::new(if folded {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(px(14.)),
+                    )
+                    .into_any_element()
+            })),
         }
     }
 }
