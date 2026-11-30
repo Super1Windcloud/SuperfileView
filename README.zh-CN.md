@@ -1,18 +1,28 @@
-<p align="center"><img src="assets/branding/superfile.png" width="80" height="80" alt=""></p>
+<p align="center"><img src="assets/branding/superfile.png" width="64" height="64" alt=""></p>
 <h1 align="center">Superfile</h1>
-<p align="center">适用于 Windows、macOS 和 Linux 的桌面文件预览与编辑工具。</p>
-<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong> &nbsp; | &nbsp; <a href="https://github.com/Super1Windcloud/SuperfileView/releases/latest">下载应用</a> · <a href="docs/format-catalog.zh-CN.md">文件格式目录</a> · <a href="LICENSE">MIT 许可证</a></p>
+<p align="center"><strong>读文档、改数据、看源码，一个工作区就够。</strong></p>
+<p align="center">在同一排标签里搜 PDF、改 CSV，连 150 MB 的 JSON 也能看原文。<br>支持 Windows、macOS 和 Linux 的开源桌面应用。</p>
+<p align="center">
+  <a href="https://github.com/Super1Windcloud/SuperfileView/releases/latest"><strong>↓ 下载 Superfile</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://github.com/Super1Windcloud/SuperfileView"><strong>⭐ 去 GitHub 点 Star</strong></a>
+  &nbsp; · &nbsp;
+  <a href="README.md">English</a>
+</p>
 
-打开一个文件夹，就能在同一排标签里切换笔记、源码、表格和 PDF。从文件树临时预览，双击固定标签；下次打开工作区，可以接着上次的位置阅读。
+[![macOS 上的 Superfile，左侧是文件树，上方有多种格式的标签，编辑器正在高亮 Rust 源码，右侧显示缩略图](docs/images/superfile-editor.png)](docs/images/superfile-editor.png)
 
-[![macOS 上的 Superfile 正在预览 Tide Atlas 野外笔记，左侧是文件树，正文包含表格、任务清单与 Mermaid 流程图](docs/images/superfile-workspace.png)](docs/images/superfile-workspace.png)
+## 拿手头的文件夹试一次
 
-| 编辑源码 | 浏览表格 |
+1. **打开一个项目文件夹。** 在文件树选中文件，按空格临时预览，双击固定标签。
+2. **从阅读切到编辑。** 先在 PDF 里搜到需要的段落，再切到 CSV，双击单元格就能修改。
+3. **下次接着看。** 重新打开工作区，找回上次的标签，PDF 还能回到之前的页码。
+
+| 阅读 Markdown 笔记 | 浏览 CSV 数据 |
 | :--- | :--- |
-| [![深色编辑器中的 Rust 源码、语法高亮、行号与右侧缩略图](docs/images/superfile-editor.png)](docs/images/superfile-editor.png) | [![海岸观测 CSV 以六列表格展示站点、时间、水温与盐度等数据](docs/images/superfile-table.png)](docs/images/superfile-table.png) |
-| 从调查笔记切换到定义数据结构的 Rust 源码，右侧缩略图可用于定位长文件。 | 将观测记录作为表格打开，双击单元格修改数值，也可切回 CSV 原文。 |
+| [![Tide Atlas 笔记中的表格、任务清单和 Mermaid 流程图](docs/images/superfile-workspace.png)](docs/images/superfile-workspace.png) | [![在六列表格中查看海岸观测 CSV 的站点、水温与盐度](docs/images/superfile-table.png)](docs/images/superfile-table.png) |
 
-*三张图均在 macOS 上用同一个示例文件夹实拍，点击可查看原图。*
+*三张图均来自同一个 macOS 实机示例工作区。点击可查看原图。*
 
 ## 下载并打开文件
 
@@ -36,7 +46,7 @@
 | 媒体、电子书、压缩包 | 查看图片、SVG、GIF、电子书和图表，浏览 ZIP、TAR 归档。 |
 | 本地文件夹与 SSH | 跨文件搜索、预览替换，对照磁盘版本。远端文本可按文件启用编辑，手动保存到支持原子替换的 SFTP 服务器。 |
 
-在**设置 → 文件**中可配置临时预览、默认视图、只读打开和自动保存延迟。界面与编辑器字号可分别调整，也支持导入字体和主题、切换中英文。要查询某个扩展名能否编辑，打开应用菜单中的**支持的文件格式**。[主题指南](docs/themes.md) · [功能状态与当前限制](docs/support.md)
+在**设置 → 文件**中可配置临时预览、默认视图、只读打开和自动保存延迟。界面与编辑器字号可分别调整，也支持导入字体和主题、切换中英文。要查询某个扩展名能否编辑，打开应用菜单中的**支持的文件格式**。[格式目录](docs/format-catalog.zh-CN.md) · [主题指南](docs/themes.md) · [功能状态与当前限制](docs/support.md)
 
 ## 从源码运行
 
@@ -69,6 +79,10 @@ Debug 构建使用增量编译。需要调试符号时，可运行 `cargo --conf
 维护者可使用 Git、Rust 和 uv（Python 3.11+）运行 `just publish-plan` 预览版本，再用 `just publish` 发布。发布任务校验六个包、上传校验和与更新清单，并同步 Hyperscoop。中断后可用 `just publish-resume vX.Y.Z` 继续。[发布命令](justfile) · [打包工作流](.github/workflows/build.yml) · [更新协议](docs/updates.md)
 
 </details>
+
+## 一起完善 Superfile
+
+如果 Superfile 让你少切一次应用，欢迎在仓库右上角点个 **Star**。有常用的文件打不开，或者希望少点几次鼠标，也欢迎告诉我们文件格式、系统和预期操作。[去仓库点 Star](https://github.com/Super1Windcloud/SuperfileView) · [反馈使用体验](https://github.com/Super1Windcloud/SuperfileView/issues)
 
 ## 作者与许可
 

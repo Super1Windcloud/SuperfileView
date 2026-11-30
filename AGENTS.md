@@ -114,13 +114,15 @@ macOS is the required platform for routine build and test verification. Run addi
 - Report which checks ran and on which platform. Distinguish compilation and headless tests from native runtime checks, and state the blocker for any required check that could not run.
 - Use existing build workflows and available validation environments. Add or reintroduce dedicated compatibility CI jobs only when explicitly requested.
 
-Before completing **every task in this repository**, automatically launch the application from the existing workspace after the required checks:
+**Preserve the user's foreground focus.** Run Superfile launches, UI automation, screenshots, and window inspection in the background or headlessly. Do not activate, raise, or focus the Superfile window unless the user explicitly requests foreground interaction.
+
+After the required checks, verify startup from the existing workspace with the normal launch command when it can run without taking focus:
 
 ```sh
 cargo run --locked -p superfile
 ```
 
-- This launch is part of delivery, including documentation and configuration tasks; do not merely suggest the command to the user.
+- Startup verification is part of delivery, including documentation and configuration tasks. A plain launch can forward to an existing Superfile instance and activate its window. If the launch would take focus, keep that instance running, verify the built executable in the background with `cargo run --locked -p superfile -- --version`, and report that the GUI startup was not rerun. Use headless GPUI tests for UI behavior when relevant.
 - Use the user's current path configuration. Do not inject isolated data/cache paths for this normal launch, since that would conceal storage differences between Debug and Release. Explicit user requests for isolation or for skipping startup take precedence.
 - Keep the launched application available for review. If a previous instance started by this task must be replaced, close only that instance gracefully; never kill unrelated or user-started processes.
 - Verify compilation and startup, inspect startup failures, and report the result accurately. A running process alone does not establish visual or Windows/Linux runtime acceptance. If startup cannot complete, report the blocker instead of silently omitting the launch.
