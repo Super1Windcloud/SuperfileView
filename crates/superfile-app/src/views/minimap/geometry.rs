@@ -187,9 +187,39 @@ impl Geometry {
     }
 }
 
+#[derive(Default)]
+struct RowShape {
+    indent: u8,
+    width: u8,
+    seen_content: bool,
+}
+
+impl RowShape {
+    fn push(&mut self, fragment: &str) {
+        for ch in fragment.chars().take(120 - self.width as usize) {
+            self.width += 1;
+            if !self.seen_content && ch.is_whitespace() {
+                self.indent = (self.indent + 1).min(100);
+            } else {
+                self.seen_content = true;
+            }
+        }
+    }
+
+    fn finish(self) -> Row {
+        (self.indent, self.width - self.indent)
+    }
+}
+
+pub(super) fn row_shape(line: &str) -> Row {
+    let mut shape = RowShape::default();
+    shape.push(line);
+    shape.finish()
+}
+
 fn row_shapes<'a>(mut chunks: impl Iterator<Item = &'a str>) -> impl Iterator<Item = Row> {
     let mut current = "";
-    let (mut indent, mut width, mut leading) = (0_u8, 0_u8, true);
+    let mut shape = RowShape::default();
     let mut finished = false;
     std::iter::from_fn(move || {
         if finished {
@@ -200,25 +230,16 @@ fn row_shapes<'a>(mut chunks: impl Iterator<Item = &'a str>) -> impl Iterator<It
                 Some((fragment, tail)) => (fragment, Some(tail)),
                 None => (current, None),
             };
-            for ch in fragment.chars().take(120 - width as usize) {
-                width += 1;
-                if leading && ch.is_whitespace() {
-                    indent = (indent + 1).min(100);
-                } else {
-                    leading = false;
-                }
-            }
+            shape.push(fragment);
             if let Some(tail) = tail {
                 current = tail;
-                let result = (indent, width - indent);
-                (indent, width, leading) = (0, 0, true);
-                return Some(result);
+                return Some(std::mem::take(&mut shape).finish());
             }
             match chunks.next() {
                 Some(chunk) => current = chunk,
                 None => {
                     finished = true;
-                    return Some((indent, width - indent));
+                    return Some(std::mem::take(&mut shape).finish());
                 }
             }
         }

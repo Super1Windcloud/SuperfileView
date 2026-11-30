@@ -1,5 +1,6 @@
 use super::{PagedReader, text_row};
 use crate::app::reader_jobs::{self, JobClass, Priority};
+use crate::views::minimap::{ScrollMinimap, row_shape};
 use gpui_kit::{
     component::{ActiveTheme, Disableable, Sizable, button::Button, h_flex, v_flex},
     prelude::FluentBuilder,
@@ -14,6 +15,7 @@ const RETAINED_PAGES: usize = 5;
 #[derive(Default)]
 pub(super) struct ContinuousPages {
     following: VecDeque<TextPage>,
+    minimap: ScrollMinimap,
     pub(super) restart: bool,
 }
 
@@ -192,6 +194,25 @@ impl PagedReader {
             .is_some_and(|e| !e.edit.is_locked());
         let scroll = self.scroll.0.borrow().base_handle.clone();
         let weak = cx.entity().downgrade();
+        let map_reader = weak.clone();
+        let minimap = pages.minimap.render(
+            rows,
+            scroll.clone(),
+            move |mut row, cx| {
+                let reader = map_reader.upgrade()?;
+                let reader = reader.read(cx);
+                for page in
+                    std::iter::once(&reader.page).chain(&reader.continuous.as_ref()?.following)
+                {
+                    if let Some(range) = page.rows.get(row) {
+                        return Some(row_shape(&page.text[range.clone()]));
+                    }
+                    row -= page.rows.len();
+                }
+                None
+            },
+            cx,
+        );
         let mut row_offset = 0;
         let widest_row = std::iter::once(&self.page)
             .chain(&pages.following)
@@ -258,71 +279,86 @@ impl PagedReader {
                 )
             })
             .child(
-                div()
-                    .relative()
-                    .flex()
+                h_flex()
                     .flex_1()
                     .min_h_0()
                     .child(
-                        uniform_list(
-                            "continuous-text",
-                            rows,
-                            cx.processor(move |view, range: Range<usize>, _, cx| {
-                                let cx = &*cx;
-                                let mut offset = 0;
-                                std::iter::once(&view.page)
-                                    .chain(
-                                        view.continuous.iter().flat_map(|pages| &pages.following),
-                                    )
-                                    .flat_map(|page| {
-                                        let start =
-                                            range.start.saturating_sub(offset).min(page.rows.len());
-                                        let end =
-                                            range.end.saturating_sub(offset).min(page.rows.len());
-                                        offset += page.rows.len();
-                                        page.rows[start..end].iter().map(move |row| {
-                                            text_row(
-                                                &page.text[row.clone()],
-                                                row_height,
-                                                font_size,
-                                                cx,
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(
+                                uniform_list(
+                                    "continuous-text",
+                                    rows,
+                                    cx.processor(move |view, range: Range<usize>, _, cx| {
+                                        let cx = &*cx;
+                                        let mut offset = 0;
+                                        std::iter::once(&view.page)
+                                            .chain(
+                                                view.continuous
+                                                    .iter()
+                                                    .flat_map(|pages| &pages.following),
                                             )
-                                        })
-                                    })
-                                    .collect()
-                            }),
-                        )
-                        .with_width_from_item(widest_row)
-                        .with_horizontal_sizing_behavior(
-                            ListHorizontalSizingBehavior::Unconstrained,
-                        )
-                        .track_scroll(&self.scroll)
-                        .flex_1()
-                        .min_w_0(),
-                    )
-                    .when(has_next || has_previous, |view| {
-                        view.child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, cx| {
-                                    let top = -scroll.offset().y;
-                                    let margin = row_height * PREFETCH_ROWS;
-                                    let near_end =
-                                        top + bounds.size.height + margin >= row_height * rows;
-                                    let before = !(has_next && near_end);
-                                    if !before || (has_previous && top < margin) {
-                                        let weak = weak.clone();
-                                        window.defer(cx, move |_, cx| {
-                                            let _ = weak
-                                                .update(cx, |view, cx| view.load_more(before, cx));
-                                        });
-                                    }
-                                },
+                                            .flat_map(|page| {
+                                                let start = range
+                                                    .start
+                                                    .saturating_sub(offset)
+                                                    .min(page.rows.len());
+                                                let end = range
+                                                    .end
+                                                    .saturating_sub(offset)
+                                                    .min(page.rows.len());
+                                                offset += page.rows.len();
+                                                page.rows[start..end].iter().map(move |row| {
+                                                    text_row(
+                                                        &page.text[row.clone()],
+                                                        row_height,
+                                                        font_size,
+                                                        cx,
+                                                    )
+                                                })
+                                            })
+                                            .collect()
+                                    }),
+                                )
+                                .with_width_from_item(widest_row)
+                                .with_horizontal_sizing_behavior(
+                                    ListHorizontalSizingBehavior::Unconstrained,
+                                )
+                                .track_scroll(&self.scroll)
+                                .flex_1()
+                                .min_w_0(),
                             )
-                            .absolute()
-                            .size_full(),
-                        )
-                    }),
+                            .when(has_next || has_previous, |view| {
+                                view.child(
+                                    canvas(
+                                        |_, _, _| {},
+                                        move |bounds, _, window, cx| {
+                                            let top = -scroll.offset().y;
+                                            let margin = row_height * PREFETCH_ROWS;
+                                            let near_end = top + bounds.size.height + margin
+                                                >= row_height * rows;
+                                            let before = !(has_next && near_end);
+                                            if !before || (has_previous && top < margin) {
+                                                let weak = weak.clone();
+                                                window.defer(cx, move |_, cx| {
+                                                    let _ = weak.update(cx, |view, cx| {
+                                                        view.load_more(before, cx)
+                                                    });
+                                                });
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .size_full(),
+                                )
+                            }),
+                    )
+                    .child(minimap),
             )
             .into_any_element()
     }
@@ -397,6 +433,27 @@ mod tests {
             assert!(view.scroll.0.borrow().base_handle.offset().y < px(0.));
             assert!(view.edit_snapshot().is_none());
         });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let view = reader.read(cx);
+            let bounds = view.continuous.as_ref().unwrap().minimap.bounds();
+            assert!(bounds.size.width > px(100.));
+            let scroll = view.scroll.0.borrow().base_handle.clone();
+            let maximum = scroll.max_offset().y;
+            let visible = scroll.bounds().size.height;
+            let start = bounds.origin + point(px(102.), bounds.size.height * 0.25);
+            let target = bounds.origin + point(px(102.), bounds.size.height * 0.7);
+            let expected = ((maximum + visible) * 0.7 - visible / 2.)
+                .max(px(0.))
+                .min(maximum);
+            assert!(expected > px(0.));
+            scroll.set_offset(point(px(-30.), scroll.offset().y));
+            window.drag(start, target, cx);
+            assert!((scroll.offset().y + expected).abs() < px(2.));
+            assert_eq!(scroll.offset().x, px(-30.));
+        })
+        .unwrap();
+        cx.run_until_parked();
 
         for _ in 0..16 {
             scroll(-1800., cx);

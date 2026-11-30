@@ -1,5 +1,5 @@
 mod geometry;
-use self::geometry::Geometry;
+use self::geometry::{Geometry, Row};
 use gpui_kit::{
     component::{
         ActiveTheme,
@@ -8,6 +8,182 @@ use gpui_kit::{
     *,
 };
 use std::{cell::Cell, rc::Rc};
+
+/// An overview of the virtual list's currently loaded rows.
+#[derive(Default)]
+pub(crate) struct ScrollMinimap {
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    dragging: Rc<Cell<bool>>,
+}
+
+impl ScrollMinimap {
+    pub(crate) fn render<V: 'static>(
+        &self,
+        rows: usize,
+        scroll: ScrollHandle,
+        row_at: impl Fn(usize, &App) -> Option<Row> + 'static,
+        cx: &Context<V>,
+    ) -> AnyElement {
+        let bounds_cell = self.bounds.clone();
+        let dragging = self.dragging.clone();
+        let seek = {
+            let scroll = scroll.clone();
+            move |position: Point<Pixels>| {
+                let bounds = bounds_cell.get();
+                let height = if position.x >= bounds.origin.x + px(96.) {
+                    bounds.size.height
+                } else {
+                    px(minimap_height(bounds, rows))
+                };
+                let fraction = (f32::from(position.y - bounds.origin.y)
+                    / f32::from(height.max(px(1.))))
+                .clamp(0., 1.);
+                let visible = scroll.bounds().size.height;
+                let maximum = scroll.max_offset().y;
+                let offset = ((maximum + visible) * fraction - visible / 2.)
+                    .max(px(0.))
+                    .min(maximum);
+                scroll.set_offset(point(scroll.offset().x, -offset));
+            }
+        };
+        let down = seek.clone();
+        let down_dragging = dragging.clone();
+        let up_dragging = dragging.clone();
+        let outside_dragging = dragging.clone();
+        let bounds_cell = self.bounds.clone();
+        let foreground = cx.theme().muted_foreground.opacity(0.45);
+        let viewport = cx.theme().primary.opacity(0.12);
+        div()
+            .id("minimap")
+            .w(px(110.))
+            .h_full()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .bg(cx.theme().background)
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                    down_dragging.set(true);
+                    down(event.position);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(MouseButton::Left, move |_, _, _| up_dragging.set(false))
+            .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
+                outside_dragging.set(false)
+            })
+            .on_mouse_move(cx.listener(move |_, event: &MouseMoveEvent, _, cx| {
+                if dragging.get() && event.pressed_button == Some(MouseButton::Left) {
+                    seek(event.position);
+                    cx.notify();
+                }
+            }))
+            .child(
+                canvas(
+                    move |bounds, _, _| bounds_cell.set(bounds),
+                    move |bounds, _, window, cx| {
+                        let height = minimap_height(bounds, rows);
+                        paint_rows(window, bounds, rows, height, foreground, |index| {
+                            row_at(index, cx)
+                        });
+                        let start_and_length = scroll_viewport(
+                            scroll.bounds().size.height,
+                            scroll.max_offset().y,
+                            scroll.offset().y,
+                        );
+                        paint_viewport(window, bounds, height, start_and_length, viewport);
+                        paint_rail(window, bounds, start_and_length, foreground);
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bounds(&self) -> Bounds<Pixels> {
+        self.bounds.get()
+    }
+}
+
+pub(crate) fn row_shape(line: &str) -> Row {
+    geometry::row_shape(line)
+}
+
+fn minimap_height(bounds: Bounds<Pixels>, rows: usize) -> f32 {
+    f32::from(bounds.size.height).min(rows.max(1) as f32 * 2.)
+}
+
+fn paint_rows(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    rows: usize,
+    height: f32,
+    color: Hsla,
+    row_at: impl Fn(usize) -> Option<Row>,
+) {
+    let step = (rows as f32 / (height / 2.).max(1.)).ceil().max(1.) as usize;
+    for index in (0..rows).step_by(step) {
+        if let Some((indent, width)) = row_at(index).filter(|&(_, width)| width != 0) {
+            let x = 4. + indent as f32 * 0.7;
+            let y = height * index as f32 / rows as f32;
+            window.paint_quad(fill(
+                Bounds::new(
+                    bounds.origin + point(px(x), px(y)),
+                    size(px((width as f32 * 0.7).min(86.)), px(1.)),
+                ),
+                color,
+            ));
+        }
+    }
+}
+
+fn scroll_viewport(visible: Pixels, maximum: Pixels, offset: Pixels) -> (f32, f32) {
+    let full = f32::from(maximum + visible);
+    if full > 0. {
+        (-f32::from(offset) / full, f32::from(visible) / full)
+    } else {
+        (0., 1.)
+    }
+}
+
+fn paint_viewport(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    height: f32,
+    (start, length): (f32, f32),
+    color: Hsla,
+) {
+    window.paint_quad(fill(
+        Bounds::new(
+            bounds.origin + point(px(0.), px(height * start.min(1.))),
+            size(px(96.), px((height * length.min(1.)).max(3.))),
+        ),
+        color,
+    ));
+}
+
+fn paint_rail(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    (start, length): (f32, f32),
+    color: Hsla,
+) {
+    if length < 1. {
+        let rail_height = f32::from(bounds.size.height);
+        let thumb_height = (rail_height * length).max(24.).min(rail_height);
+        let progress = (start / (1. - length)).clamp(0., 1.);
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin + point(px(99.), px((rail_height - thumb_height) * progress)),
+                size(px(8.), px(thumb_height)),
+            ),
+            color,
+        ));
+    }
+}
 
 /// A compact document overview with retained, incrementally updated row geometry.
 pub struct Minimap {
@@ -183,27 +359,10 @@ impl Render for Minimap {
                     },
                     move |bounds, _, window, cx| {
                         let total = line_count.max(1) as f32;
-                        let height = f32::from(bounds.size.height).min(total * 2.);
-                        let step = (total / (height / 2.).max(1.)).ceil() as usize;
-                        for index in (0..line_count).step_by(step.max(1)) {
-                            let Some((indent, width)) =
-                                lines.as_ref().and_then(|lines| lines.get(index))
-                            else {
-                                continue;
-                            };
-                            if width == 0 {
-                                continue;
-                            }
-                            let y = height * index as f32 / total;
-
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    bounds.origin + point(px(4. + indent as f32 * 0.7), px(y)),
-                                    size(px((width as f32 * 0.7).min(86.)), px(1.)),
-                                ),
-                                foreground,
-                            ));
-                        }
+                        let height = minimap_height(bounds, line_count);
+                        paint_rows(window, bounds, line_count, height, foreground, |index| {
+                            lines.as_ref().and_then(|lines| lines.get(index))
+                        });
                         let (start, length) = if preview {
                             let (visible, maximum, offset) = if let Some(list) = &preview_list {
                                 (
@@ -218,39 +377,14 @@ impl Render for Minimap {
                                     scroll.offset().y,
                                 )
                             };
-                            let visible = f32::from(visible);
-                            let full = f32::from(maximum) + visible;
-                            if full > 0. {
-                                (-f32::from(offset) / full, visible / full)
-                            } else {
-                                (0., 1.)
-                            }
+                            scroll_viewport(visible, maximum, offset)
                         } else {
                             let range = source.read(cx).visible_row_range().unwrap_or(0..1);
                             (range.start as f32 / total, range.len() as f32 / total)
                         };
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                bounds.origin + point(px(0.), px(height * start.min(1.))),
-                                size(px(96.), px((height * length.min(1.)).max(3.))),
-                            ),
-                            viewport,
-                        ));
-                        if !preview && length < 1. {
-                            let rail_height = f32::from(bounds.size.height);
-                            let thumb_height = (rail_height * length).max(24.).min(rail_height);
-                            let progress = (start / (1. - length)).clamp(0., 1.);
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    bounds.origin
-                                        + point(
-                                            px(99.),
-                                            px((rail_height - thumb_height) * progress),
-                                        ),
-                                    size(px(8.), px(thumb_height)),
-                                ),
-                                foreground,
-                            ));
+                        paint_viewport(window, bounds, height, (start, length), viewport);
+                        if !preview {
+                            paint_rail(window, bounds, (start, length), foreground);
                         }
                     },
                 )
