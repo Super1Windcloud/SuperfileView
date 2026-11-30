@@ -150,6 +150,36 @@ pub(crate) fn remember_named_workspace(
     cx.global_mut::<WorkspaceSaveTask>().0 = Some(task);
 }
 
+pub(crate) fn relocate_recent_workspaces(
+    old: std::path::PathBuf,
+    new: std::path::PathBuf,
+    cx: &mut App,
+) {
+    if !cx.has_global::<WorkspaceSaveTask>() {
+        return;
+    }
+    let previous = cx.global_mut::<WorkspaceSaveTask>().0.take();
+    let task = cx.spawn(async move |cx| {
+        if let Some(previous) = previous {
+            previous.await;
+        }
+        let result = cx
+            .background_executor()
+            .spawn(async move {
+                superfile_services::preferences::relocate_recent_workspaces(&old, &new)
+            })
+            .await;
+        match result {
+            Ok(recent) => cx.update(|cx| {
+                cx.global_mut::<RecentWorkspaces>().0 = recent;
+                cx.refresh_windows();
+            }),
+            Err(error) => log::error!("Cannot update moved workspace paths: {error:#}"),
+        }
+    });
+    cx.global_mut::<WorkspaceSaveTask>().0 = Some(task);
+}
+
 pub(crate) fn remove_recent_workspace(id: String, cx: &mut App) {
     cx.global_mut::<RecentWorkspaces>()
         .0
@@ -1637,24 +1667,41 @@ pub(crate) fn lock_workspace_editors(
     }
     Ok(())
 }
-pub(crate) fn finish_trash_operation(
+pub(crate) fn local_workspace_root_under(
+    path: &std::path::Path,
     exclude: EntityId,
-    deleted_path: Option<std::path::PathBuf>,
-    cx: &mut App,
-) {
+    cx: &App,
+) -> bool {
+    OpenWorkspaces::windows(cx).iter().any(|(view, _)| {
+        view.upgrade().is_some_and(|view| {
+            view.entity_id() != exclude && view.read(cx).has_local_root_under(path)
+        })
+    })
+}
+
+#[derive(Clone)]
+pub(crate) enum FileChange {
+    Deleted(std::path::PathBuf),
+    Moved(std::path::PathBuf, std::path::PathBuf),
+}
+pub(crate) fn finish_file_operation(exclude: EntityId, change: Option<FileChange>, cx: &mut App) {
     cx.set_global(WorkspaceEditorLock(false));
     for (view, handle) in OpenWorkspaces::windows(cx) {
         if let Some(view) = view.upgrade()
             && view.entity_id() != exclude
         {
-            let deleted_path = deleted_path.clone();
+            let change = change.clone();
             // Other workspaces may share the window currently dispatching this operation.
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| {
                     view.update(cx, |view, cx| {
                         view.set_editing_locked(false, cx);
-                        if let Some(path) = deleted_path {
-                            view.did_trash(&path, window, cx);
+                        match change {
+                            Some(FileChange::Deleted(path)) => view.did_trash(&path, window, cx),
+                            Some(FileChange::Moved(old, new)) => {
+                                view.did_move(&old, &new, window, cx)
+                            }
+                            None => {}
                         }
                         view.unlock_and_refresh(window, cx);
                     });

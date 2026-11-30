@@ -334,6 +334,21 @@ impl ReaderView for SurfaceEntity<FullSourceReader> {
 }
 
 impl super::surface::ReaderSurface for SurfaceEntity<FullSourceReader> {
+    fn reveal_text_match(&self, line: usize, offset: Option<u64>, len: usize, cx: &mut App) {
+        let Some(start) = offset.and_then(|offset| usize::try_from(offset).ok()) else {
+            self.go_to_line(line, cx);
+            return;
+        };
+        self.0.update(cx, |view, cx| {
+            let end = start.saturating_add(len);
+            if view.source.slice(start..end).is_some() {
+                view.selection = Some((start, end));
+                view.scroll
+                    .scroll_to_item(view.source.row_at_offset(start), ScrollStrategy::Top);
+                cx.notify();
+            }
+        });
+    }
     fn go_to_line(&self, line: usize, cx: &mut App) {
         self.0.update(cx, |view, cx| {
             let source = view.source.clone();

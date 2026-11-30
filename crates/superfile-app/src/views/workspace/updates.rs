@@ -182,6 +182,14 @@ impl Workspace {
                                 if !unavailable {
                                     failures.push((path.clone(), failure.kind, !unavailable));
                                 }
+                                if failure.kind
+                                    == superfile_services::documents::ReadFailureKind::NotFound
+                                    && let Some(reader) = view.tabs[index].as_reader_mut()
+                                {
+                                    reader.document.source_missing = true;
+                                    reader.set_editing_locked(view.editing_locked, cx);
+                                    cx.notify();
+                                }
                                 // A failed refresh must never replace readable or edited content.
                                 if unavailable {
                                     view.tabs[index] = super::Tab::document(
@@ -194,10 +202,11 @@ impl Workspace {
                                 return;
                             }
                         };
-                        if view.tabs[index]
-                            .as_reader_mut()
-                            .is_some_and(|r| r.refresh_in_place(&content, cx))
-                        {
+                        if view.tabs[index].as_reader_mut().is_some_and(|r| {
+                            !r.document.source_missing
+                                && !r.document.path_reload
+                                && r.refresh_in_place(&content, cx)
+                        }) {
                             return;
                         }
                         let Some(current) = view.tabs[index].as_reader() else {
@@ -205,12 +214,22 @@ impl Workspace {
                         };
                         if content.matches_snapshot(&current.document.snapshot)
                             && !current.is_unavailable()
+                            && !current.document.path_reload
+                            && !current.document.source_missing
                         {
                             return;
                         }
                         let mut reader =
                             crate::views::reader::Reader::from_content(content, window, cx);
                         reader.inherit_view(current, cx);
+                        if (current.document.path_reload || current.document.source_missing)
+                            && let superfile_core::session::SessionTab::File {
+                                position: Some(position),
+                                ..
+                            } = current.session_tab(cx)
+                        {
+                            reader.restore_position(&position, cx);
+                        }
                         reader.set_word_wrap(view.word_wrap, window, cx);
                         reader.set_editing_locked(view.editing_locked, cx);
                         view.tabs[index] = super::Tab::document(reader);

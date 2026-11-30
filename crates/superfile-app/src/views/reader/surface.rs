@@ -13,6 +13,9 @@ impl<T> std::ops::Deref for SurfaceEntity<T> {
 
 pub(super) trait ReaderSurface: crate::views::reader::contract::ReaderView {
     fn go_to_line(&self, _line: usize, _cx: &mut App) {}
+    fn reveal_text_match(&self, line: usize, _offset: Option<u64>, _len: usize, cx: &mut App) {
+        self.go_to_line(line, cx);
+    }
     fn edit_hint(&self, _cx: &App) -> Option<&'static str> {
         None
     }

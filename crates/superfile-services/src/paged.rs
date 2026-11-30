@@ -49,6 +49,95 @@ impl PageSource {
         read_source_cancellable(self.clone(), start, expanded, cancel)
     }
 
+    /// A bounded, cancellable literal search across the original UTF-8 source.
+    pub fn supports_full_search(&self) -> bool {
+        !self.binary && self.stream.is_none()
+    }
+
+    pub fn find_literal(
+        &self,
+        query: &str,
+        from: u64,
+        backwards: bool,
+        cancel: &crate::work::Cancellation,
+    ) -> Result<Option<u64>> {
+        ensure!(self.supports_full_search(), "Cannot search this source");
+        if query.is_empty() {
+            return Ok(None);
+        }
+        let mut file = File::open(self.path())?;
+        let total = file.metadata()?.len();
+        let from = from.min(total);
+        let overlap = query.len().saturating_sub(1) as u64;
+        const BLOCK: u64 = 64 * 1024;
+        ensure!(overlap < BLOCK, "Search text is too long");
+        let forward = memchr::memmem::Finder::new(query);
+        let reverse = memchr::memmem::FinderRev::new(query);
+        let mut buffer = vec![0; (BLOCK + overlap) as usize];
+        let ranges = if backwards {
+            [0..from, 0..total]
+        } else {
+            [from..total, 0..total]
+        };
+        for range in ranges {
+            let mut at = if backwards { range.end } else { range.start };
+            while if backwards {
+                at > range.start
+            } else {
+                at < range.end
+            } {
+                cancel.check()?;
+                let (start, end) = if backwards {
+                    (range.start.max(at.saturating_sub(BLOCK + overlap)), at)
+                } else {
+                    (at, range.end.min(at + BLOCK + overlap))
+                };
+                let slice = &mut buffer[..(end - start) as usize];
+                file.seek(SeekFrom::Start(start))?;
+                file.read_exact(slice)?;
+                let found = if backwards {
+                    reverse.rfind(slice)
+                } else {
+                    forward.find(slice)
+                };
+                if let Some(found) = found {
+                    return Ok(Some(start + found as u64));
+                }
+                at = if backwards {
+                    at.saturating_sub(BLOCK)
+                } else {
+                    at + BLOCK
+                };
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn read_page_before(
+        &self,
+        end: u64,
+        cancel: &crate::work::Cancellation,
+    ) -> Result<TextPage> {
+        ensure!(
+            self.supports_full_search() && end > 0,
+            "Cannot seek backwards in this source"
+        );
+        cancel.check()?;
+        let mut start = end.saturating_sub(PAGE_BYTES);
+        let mut file = File::open(self.path())?;
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = [0; 4];
+        let len = (end - start).min(bytes.len() as u64) as usize;
+        file.read_exact(&mut bytes[..len])?;
+        drop(file);
+        start += bytes[..len]
+            .iter()
+            .take_while(|byte| **byte & 0xc0 == 0x80)
+            .count() as u64;
+        ensure!(start < end, "Cannot locate a previous UTF-8 range");
+        self.read_segment_cancellable(start..end, cancel)
+    }
+
     pub fn read_segment_cancellable(
         &self,
         range: std::ops::Range<u64>,
@@ -745,5 +834,29 @@ mod budget_tests {
             assert!(page.text.is_empty() && page.rows.is_empty() && !page.more);
         }
         assert_eq!(pool.snapshot().working_bytes, 0);
+    }
+}
+
+#[cfg(test)]
+mod literal_tests {
+    use super::*;
+
+    #[test]
+    fn paged_literal_search_crosses_chunks_and_wraps_either_way() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("sample.txt");
+        let tail = "a".repeat(64 * 1024 - 2);
+        std::fs::write(&path, format!("{tail}中文{tail}中文"))?;
+        let page = read_page(&path, 0, false)?;
+        let first = tail.len() as u64;
+        let second = 2 * first + "中文".len() as u64;
+        let cancel = Default::default();
+        let find = |at, backwards| page.source.find_literal("中文", at, backwards, &cancel);
+        assert_eq!(find(0, false)?, Some(first));
+        assert_eq!(find(first + 6, false)?, Some(second));
+        assert_eq!(find(second + 6, false)?, Some(first));
+        assert_eq!(find(second, true)?, Some(first));
+        assert_eq!(find(first, true)?, Some(second));
+        Ok(())
     }
 }

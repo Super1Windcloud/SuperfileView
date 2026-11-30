@@ -26,6 +26,11 @@ pub(crate) fn remember(mut session: WorkspaceSession, cx: &mut App) {
         return;
     }
     saved.sessions.insert(id, session);
+    persist_sessions(cx);
+}
+
+fn persist_sessions(cx: &mut App) {
+    let saved = cx.global_mut::<SavedWorkspaces>();
     let sessions = saved.sessions.clone();
     let previous = saved.write.take();
     let task = cx.spawn(async move |cx| {
@@ -43,6 +48,37 @@ pub(crate) fn remember(mut session: WorkspaceSession, cx: &mut App) {
         }
     });
     cx.global_mut::<SavedWorkspaces>().write = Some(task);
+}
+
+pub(crate) fn relocate(old: &std::path::Path, new: &std::path::Path, cx: &mut App) {
+    let Some(_) = cx.try_global::<SavedWorkspaces>() else {
+        return;
+    };
+    let saved = cx.global_mut::<SavedWorkspaces>();
+    let rebase = |session: &mut WorkspaceSession| {
+        if session
+            .workspace_id
+            .as_deref()
+            .is_some_and(superfile_services::remote::is_remote_id)
+        {
+            return;
+        }
+        for path in session
+            .roots
+            .iter_mut()
+            .chain(session.tabs.iter_mut().map(|tab| match tab {
+                SessionTab::File { path, .. } | SessionTab::Playlist { path, .. } => path,
+            }))
+        {
+            if let Some(next) = superfile_services::workspace::relocated_path(path, old, new) {
+                *path = next;
+            }
+        }
+    };
+    saved.sessions.values_mut().for_each(rebase);
+    saved.windows.values_mut().flatten().for_each(rebase);
+    persist_sessions(cx);
+    persist_windows(cx);
 }
 
 pub(crate) fn restore(workspace: RecentWorkspace, cx: &App) -> WorkspaceSession {

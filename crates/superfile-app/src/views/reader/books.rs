@@ -367,7 +367,7 @@ impl BookReader {
                 self.release_images(cx);
             }
             if let Some(page) = &self.paged {
-                page.update(cx, |page, _| page.suspend());
+                page.update(cx, |page, cx| page.suspend(cx));
             }
         } else {
             self.view.update(cx, |view, cx| {

@@ -146,6 +146,8 @@ impl Reader {
     pub fn set_editing_locked(&mut self, locked: bool, cx: &mut App) {
         let locked = locked
             || self.document.temporary
+            || self.document.source_missing
+            || self.document.path_reload
             || self.document.user_readonly
             || (self.document.remote.is_some()
                 && (!self.document.remote_editing

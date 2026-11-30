@@ -20,15 +20,25 @@ pub(super) fn take_write(cx: &mut App) -> Option<Task<()>> {
 }
 pub(crate) fn remember(kind: Kind, path: PathBuf, cx: &mut App) {
     if cx.has_global::<Pending>() && path.is_absolute() {
-        enqueue(Some((kind, path, true)), cx);
+        enqueue(Some(Change::Remember(kind, path)), cx);
     }
 }
 pub(crate) fn remove(kind: Kind, path: PathBuf, cx: &mut App) {
     if cx.has_global::<Pending>() {
-        enqueue(Some((kind, path, false)), cx);
+        enqueue(Some(Change::Remove(kind, path)), cx);
     }
 }
-fn enqueue(change: Option<(Kind, PathBuf, bool)>, cx: &mut App) {
+enum Change {
+    Remember(Kind, PathBuf),
+    Remove(Kind, PathBuf),
+    Relocate(PathBuf, PathBuf),
+}
+pub(crate) fn relocate(old: PathBuf, new: PathBuf, cx: &mut App) {
+    if cx.has_global::<Pending>() {
+        enqueue(Some(Change::Relocate(old, new)), cx);
+    }
+}
+fn enqueue(change: Option<Change>, cx: &mut App) {
     let previous = cx.global_mut::<Pending>().0.take();
     let task = cx.spawn(async move |cx| {
         if let Some(previous) = previous {
@@ -39,8 +49,9 @@ fn enqueue(change: Option<(Kind, PathBuf, bool)>, cx: &mut App) {
             .spawn(async move {
                 use superfile_services::recent_paths;
                 match change {
-                    Some((kind, path, true)) => recent_paths::remember(kind, &path),
-                    Some((kind, path, false)) => recent_paths::remove(kind, &path),
+                    Some(Change::Remember(kind, path)) => recent_paths::remember(kind, &path),
+                    Some(Change::Remove(kind, path)) => recent_paths::remove(kind, &path),
+                    Some(Change::Relocate(old, new)) => recent_paths::relocate(&old, &new),
                     None => recent_paths::load(),
                 }
             })

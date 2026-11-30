@@ -67,7 +67,7 @@ impl Workspace {
     pub(super) fn cancel_save(&mut self, cx: &mut Context<Self>) {
         self.save_cancel = None;
         if let Some(id) = self.saving {
-            self.save_queue.retain(|queued| *queued != id);
+            self.save_queue.retain(|(queued, _)| *queued != id);
             if let Some((_, pending)) = self.autosave.get_mut(&id) {
                 *pending = None;
             }
@@ -242,38 +242,7 @@ impl Workspace {
                                 request.discarded.retain(|discarded| *discarded != id);
                             }
                             view.checkpoint_editor(id, cx);
-                            if view.readers().any(|reader| {
-                                (reader.document.remote.is_some()
-                                    || reader.document.draft_directory.is_some()
-                                    || reader.document.merge_pending)
-                                    && reader
-                                        .editor()
-                                        .is_some_and(|editor| editor.entity_id() == id)
-                            }) {
-                                return;
-                            }
-                            let Some(delay) =
-                                crate::app::file_policy::current(cx).save_mode.delay()
-                            else {
-                                return;
-                            };
-                            let revision = crate::app::file_policy::save_revision(cx);
-                            let task = cx.spawn_in(window, async move |view, cx| {
-                                cx.background_executor().timer(delay).await;
-                                let _ = view.update_in(cx, |view, window, cx| {
-                                    if crate::app::file_policy::save_revision(cx) == revision
-                                        && !view.readers().any(|r| {
-                                            r.document.merge_pending
-                                                && r.editor().is_some_and(|e| e.entity_id() == id)
-                                        })
-                                    {
-                                        view.save_editor(id, window, cx);
-                                    }
-                                });
-                            });
-                            if let Some((_, pending)) = view.autosave.get_mut(&id) {
-                                *pending = Some(task);
-                            }
+                            view.schedule_autosave(id, window, cx);
                         }
                     });
                 (subscription, None)
@@ -281,12 +250,82 @@ impl Workspace {
         }
     }
 
+    fn can_autosave(&self, id: EntityId) -> bool {
+        self.readers().any(|reader| {
+            reader.is_dirty()
+                && !reader.document.user_readonly
+                && !reader.document.temporary
+                && !reader.document.source_missing
+                && !reader.document.path_reload
+                && reader.document.remote.is_none()
+                && reader.document.draft_directory.is_none()
+                && !reader.document.merge_pending
+                && reader
+                    .editor()
+                    .is_some_and(|editor| editor.entity_id() == id)
+        })
+    }
+
+    fn schedule_autosave(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(delay) = crate::app::file_policy::current(cx).save_mode.delay() else {
+            return;
+        };
+        if !self.can_autosave(id) {
+            return;
+        }
+        self.save_queue
+            .retain(|(queued, automatic)| *queued != id || !automatic);
+        let revision = crate::app::file_policy::save_revision(cx);
+        if let Some((_, pending)) = self.autosave.get_mut(&id) {
+            *pending = Some(cx.spawn_in(window, async move |view, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = view.update_in(cx, |view, window, cx| {
+                    if crate::app::file_policy::save_revision(cx) == revision
+                        && view.can_autosave(id)
+                    {
+                        view.enqueue_save(id, true);
+                        view.resume_queued_saves(window, cx);
+                    }
+                });
+            }));
+        }
+    }
+
+    pub(super) fn reschedule_autosaves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_queue.retain(|(_, automatic)| !automatic);
+        for (_, pending) in self.autosave.values_mut() {
+            *pending = None;
+        }
+        let editors: Vec<_> = self.autosave.keys().copied().collect();
+        for id in editors {
+            self.schedule_autosave(id, window, cx);
+        }
+    }
+
+    fn enqueue_save(&mut self, id: EntityId, automatic: bool) {
+        if let Some((_, queued_automatic)) =
+            self.save_queue.iter_mut().find(|(queued, _)| *queued == id)
+        {
+            *queued_automatic &= automatic;
+        } else {
+            self.save_queue.push_back((id, automatic));
+        }
+    }
+
     pub(super) fn resume_queued_saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while !self.editing_locked && self.saving.is_none() {
-            let Some(next) = self.save_queue.pop_front() else {
+            let Some((next, automatic)) = self.save_queue.pop_front() else {
                 break;
             };
-            self.save_editor(next, window, cx);
+            if !automatic
+                || (crate::app::file_policy::current(cx)
+                    .save_mode
+                    .delay()
+                    .is_some()
+                    && self.can_autosave(next))
+            {
+                self.save_editor(next, window, cx);
+            }
         }
     }
 
@@ -307,8 +346,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.editing_locked || self.saving.is_some() {
-            if encoding.is_none() && !self.save_queue.contains(&id) {
-                self.save_queue.push_back(id);
+            if encoding.is_none() {
+                self.enqueue_save(id, false);
             }
             return;
         }
@@ -326,6 +365,8 @@ impl Workspace {
         let path = reader.document.path.clone();
         let remote = reader.document.remote.clone();
         if reader.document.temporary
+            || reader.document.source_missing
+            || reader.document.path_reload
             || reader.document.user_readonly
             || (remote.is_some() && !reader.document.remote_editing)
         {
@@ -424,15 +465,7 @@ impl Workspace {
                         }
                         v.finish_recovery(id, cx);
                         v.observe_autosave(window, cx);
-                        if crate::app::file_policy::current(cx).save_mode.delay().is_some() && v.readers().any(|reader| {
-                            reader.document.remote.is_none() && reader.is_dirty()
-                                && reader
-                                    .editor()
-                                    .is_some_and(|editor| editor.entity_id() == id)
-                        }) && !v.save_queue.contains(&id)
-                        {
-                            v.save_queue.push_back(id);
-                        }
+                        if !cancelled { v.schedule_autosave(id, window, cx); }
                         if !superfile_services::remote::is_remote_id(&v.recent_id) {v.refresh(window, cx);}
                     }
                     Err(error) => {
@@ -604,9 +637,7 @@ impl Workspace {
                         }
                         view.finish_recovery(id, cx);
                         view.observe_autosave(window, cx);
-                        if crate::app::file_policy::current(cx).save_mode.delay().is_some()
-                            && view.readers().any(|reader| reader.is_dirty() && reader.editor().is_some_and(|editor| editor.entity_id() == id))
-                            && !view.save_queue.contains(&id) { view.save_queue.push_back(id); }
+                        view.schedule_autosave(id, window, cx);
                         view.error = None;
                         if view.root.is_none() {
                             view.watch_file_parent(window, cx);
@@ -620,7 +651,7 @@ impl Workspace {
                         let drafts = view.readers().filter(|reader| reader.document.draft_directory.is_some())
                             .filter_map(|reader| reader.editor().map(|editor| editor.entity_id()))
                             .collect::<Vec<_>>();
-                        view.save_queue.retain(|queued| *queued != id && !drafts.contains(queued));
+                        view.save_queue.retain(|(queued, _)| *queued != id && !drafts.contains(queued));
                         if let Some(Err(error)) = other {
                             view.error = Some(
                                 format!("{}: {error:#}", superfile_services::locale::tr("Save failed"))
@@ -851,6 +882,73 @@ mod tests {
         AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
         test::TestWindowExt,
     };
+
+    #[gpui_kit::test]
+    fn autosave_mode_changes_rearm_open_dirty_editors(cx: &mut TestAppContext) {
+        use crate::app::file_policy::{init, set_test_save_mode};
+        use std::time::Duration;
+        use superfile_services::preferences::{FilePolicy, SaveMode};
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.txt");
+        let second = dir.path().join("second.txt");
+        for path in [&first, &second] {
+            std::fs::write(path, "on disk").unwrap();
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::remote::init(Default::default(), cx);
+            init(
+                FilePolicy {
+                    save_mode: SaveMode::After5s,
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        let (handle, work) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| Workspace::new(Some(first.clone()), w, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            work.update(cx, |ws, cx| ws.open_path(second.clone(), w, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            let editors = work
+                .read(cx)
+                .readers()
+                .filter_map(|r| r.editor())
+                .collect::<Vec<_>>();
+            assert_eq!(editors.len(), 2);
+            for editor in editors {
+                editor.update(cx, |editor, cx| editor.replace_all("pending edits", w, cx));
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| set_test_save_mode(SaveMode::After2s, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "on disk");
+        cx.update(|cx| set_test_save_mode(SaveMode::Manual, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(10));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "on disk");
+        cx.update(|cx| set_test_save_mode(SaveMode::After800ms, cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        for path in [&first, &second] {
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "pending edits");
+        }
+        assert!(cx.update(|cx| !work.read(cx).has_unsaved()));
+    }
 
     #[gpui_kit::test]
     fn readonly_open_requires_explicit_edit_and_manual_save(cx: &mut TestAppContext) {

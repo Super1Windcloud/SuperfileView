@@ -35,6 +35,9 @@ impl Reader {
         if let Some(encoding) = self.document.encoding_override {
             return Some(RefreshRequest::Encoded(path, encoding));
         }
+        if self.document.path_reload || self.document.source_missing {
+            return Some(RefreshRequest::Reload(path));
+        }
         if self
             .projection
             .as_ref()

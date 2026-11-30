@@ -13,6 +13,8 @@ pub(crate) struct DocumentVersion {
 
 pub(crate) struct DocumentSession {
     pub merge_pending: bool,
+    pub source_missing: bool,
+    pub path_reload: bool,
     pub temporary: bool,
     pub remote_editing: bool,
     pub remote: Option<superfile_services::remote::Session>,
@@ -32,6 +34,8 @@ impl DocumentSession {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             merge_pending: false,
+            source_missing: false,
+            path_reload: false,
             temporary: false,
             remote_editing: false,
             remote: None,

@@ -48,6 +48,34 @@ fn main_path(path: &Path) -> PathBuf {
     }
     path.to_path_buf()
 }
+pub(crate) fn ensure_transferable(source: &Path, target: Option<&Path>) -> Result<()> {
+    let main = main_path(source);
+    let has_companions = |path: &Path| -> Result<bool> {
+        for suffix in ["-wal", "-shm", "-journal", ".wal", ".shm"] {
+            match fs::symlink_metadata(associated(path, suffix)) {
+                Ok(_) => return Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(false)
+    };
+    let source_companions = main != source || has_companions(&main)?;
+    let target_companions = match target {
+        Some(target) => has_companions(&main_path(target))?,
+        None => false,
+    };
+    if (source_companions || target_companions) && (supports(source) || has_header(&main)) {
+        anyhow::bail!(
+            "{}",
+            crate::locale::tr(
+                "Close the database in other applications before moving or copying its files."
+            )
+        );
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
     size: u64,

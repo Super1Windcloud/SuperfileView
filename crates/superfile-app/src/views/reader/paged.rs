@@ -8,6 +8,7 @@ use std::ops::Range;
 use superfile_services::paged::{PageSource, TextPage};
 
 mod continuous;
+mod file_find;
 use continuous::ContinuousPages;
 
 type PreviewAction = std::rc::Rc<dyn Fn(&mut App)>;
@@ -20,6 +21,7 @@ pub(super) struct PagedReader {
     suspended: bool,
     expanded: bool,
     resume_scroll: Point<Pixels>,
+    suspended_offset: u64,
     text_scale: f32,
     pub source_editor: Option<super::source::SourceReader>,
     pub(super) json_controls: Option<WeakEntity<super::json_format::JsonFormat>>,
@@ -34,6 +36,10 @@ pub(super) struct PagedReader {
     task: Option<Task<()>>,
     error: Option<String>,
     scroll: UniformListScrollHandle,
+    search_selection: Option<Range<u64>>,
+    file_find: Option<file_find::FileFind>,
+    restore_offset: Option<u64>,
+    minimap: crate::views::minimap::ScrollMinimap,
     continuous: Option<ContinuousPages>,
 }
 impl PagedReader {
@@ -84,6 +90,7 @@ impl PagedReader {
             suspended: false,
             expanded: page.end.saturating_sub(page.start) > superfile_services::paged::PAGE_BYTES,
             resume_scroll: point(px(0.), px(0.)),
+            suspended_offset: 0,
             text_scale: 1.,
             _source_owner: page.owner.take(),
             source_editor,
@@ -98,6 +105,10 @@ impl PagedReader {
             task: None,
             error: None,
             scroll: UniformListScrollHandle::new(),
+            search_selection: None,
+            file_find: None,
+            restore_offset: None,
+            minimap: Default::default(),
             continuous: None,
         };
         reader.account();
@@ -155,11 +166,15 @@ impl PagedReader {
                 as u64
         });
     }
-    pub fn suspend(&mut self) {
+    pub fn suspend(&mut self, cx: &App) {
+        if let Some(find) = &mut self.file_find {
+            find.cancel();
+        }
         if self.active_source_editor().is_some() || self.suspended {
             return;
         }
         self.keep_visible_page();
+        self.suspended_offset = self.visible_offset(cx);
         if !self.page.rows.is_empty() {
             self.resume_scroll = self.scroll.0.borrow().base_handle.offset();
         }
@@ -353,13 +368,36 @@ impl PagedReader {
         }));
         cx.notify();
     }
+    pub(super) fn reading_position(
+        &self,
+        cx: &App,
+    ) -> Option<superfile_core::session::ReadingPosition> {
+        if self.page.source.is_generated() || self.page.source.binary {
+            return None;
+        }
+        let offset = self.restore_offset.unwrap_or_else(|| {
+            if self.suspended {
+                self.suspended_offset
+            } else {
+                self.visible_offset(cx)
+            }
+        });
+        (offset > 0).then_some(superfile_core::session::ReadingPosition::Paged { offset })
+    }
+
+    pub(super) fn restore_reading_position(&mut self, offset: u64, cx: &mut Context<Self>) {
+        self.restore_offset = Some(offset);
+        cx.notify();
+    }
+
     pub(super) fn reveal_offset(
         &mut self,
         offset: u64,
+        columns: Range<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.source_editor.is_none() || offset >= self.page.total {
+        if self.page.source.binary || offset >= self.page.total {
             return;
         }
         if self
@@ -369,14 +407,31 @@ impl PagedReader {
         {
             return;
         }
-        self.continuous = None;
-        self.load(offset, false, false, window, cx);
+        let start = if columns.start as u64 <= superfile_services::paged::PAGE_BYTES / 2 {
+            offset.saturating_sub(columns.start as u64)
+        } else {
+            offset
+        };
+        let selection = offset..offset.saturating_add(columns.len() as u64);
+        self.load_page(start, false, false, Some(selection), window, cx);
     }
     fn load(
         &mut self,
         start: u64,
         all: bool,
         back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_page(start, all, back, None, window, cx);
+    }
+
+    fn load_page(
+        &mut self,
+        start: u64,
+        all: bool,
+        back: bool,
+        selection: Option<Range<u64>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -437,14 +492,26 @@ impl PagedReader {
                 v.revision += 1;
                 match result {
                     Ok(page) => {
-                        if back {
+                        if selection.is_some()
+                            && let Some(pages) = &mut v.continuous
+                        {
+                            pages.following.clear();
+                            v.previous.clear();
+                        } else if back {
                             v.previous.pop();
                         } else if page.start != v.page.start {
                             v.previous.push(v.page.start);
                         }
+                        v.search_selection = selection;
                         if let Some(editor) = &mut v.source_editor {
+                            let selected = v.search_selection.as_ref().and_then(|range| {
+                                visible_selection(&page, &(0..page.text.len()), range)
+                            });
                             editor.edit.editor().update(cx, |state, cx| {
-                                state.set_value(page.text.clone(), window, cx)
+                                state.set_value(page.text.clone(), window, cx);
+                                if let Some(range) = selected {
+                                    state.set_selected_range(range, cx);
+                                }
                             });
                             editor.mark_saved(page.text.clone(), cx);
                         }
@@ -452,6 +519,11 @@ impl PagedReader {
                         v.expanded = all;
                         v.error = None;
                         v.scroll = UniformListScrollHandle::new();
+                        if let Some(range) = &v.search_selection {
+                            let start = range.start.saturating_sub(v.page.start) as usize;
+                            let row = v.page.rows.partition_point(|row| row.end <= start);
+                            v.scroll.scroll_to_item(row, ScrollStrategy::Top);
+                        }
                     }
                     Err(e) => {
                         superfile_services::telemetry::operation_failed("paged_load", None, &e);
@@ -491,7 +563,22 @@ impl PagedReader {
 }
 
 impl Render for PagedReader {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(offset) = self.restore_offset
+            && self.task.is_none()
+            && !self.suspended
+            && self.page.total > 0
+        {
+            self.restore_offset = None;
+            if offset != self.page.start && offset < self.page.total {
+                let entity = cx.entity().downgrade();
+                window.defer(cx, move |window, cx| {
+                    let _ =
+                        entity.update(cx, |view, cx| view.reveal_offset(offset, 0..0, window, cx));
+                });
+            }
+        }
+        let find = self.file_find_bar(window, cx);
         let busy = self.task.is_some() || self.saving.get();
         let previous = self.previous.last().copied();
         let next = self.page.end;
@@ -502,12 +589,20 @@ impl Render for PagedReader {
         let row_height = px(22.) * scale;
         if self.continuous.is_some() {
             let content = self.render_continuous(font_size, row_height, cx);
-            return self.read_only_context_menu(content, cx);
+            return self.read_only_context_menu(
+                v_flex()
+                    .size_full()
+                    .children(find)
+                    .child(div().flex_1().min_h_0().child(content))
+                    .into_any_element(),
+                cx,
+            );
         }
         let content = v_flex()
             .relative()
             .size_full()
             .min_h_0()
+            .children(find)
             .children(self.error.iter().map(|e| {
                 div()
                     .px_3()
@@ -518,34 +613,58 @@ impl Render for PagedReader {
             .child(if let Some(editor) = &mut self.source_editor {
                 editor.render(cx)
             } else {
-                uniform_list(
-                    "large-text",
-                    self.page.rows.len()
-                        + ((f32::from(self.controls_bottom) + 64.) / f32::from(row_height)).ceil()
-                            as usize,
-                    cx.processor(move |v, range: Range<usize>, _, cx| {
-                        range
-                            .map(|i| {
-                                if i >= v.page.rows.len() {
-                                    return div().h(row_height);
-                                }
-                                text_row(
-                                    &v.page.text[v.page.rows[i].clone()],
-                                    row_height,
-                                    font_size,
-                                    cx,
-                                )
-                            })
-                            .collect()
-                    }),
-                )
-                .with_width_from_item(self.page.widest_row)
-                .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .into_any_element()
+                let weak = cx.entity().downgrade();
+                let minimap = self.minimap.render(
+                    self.page.rows.len(),
+                    self.scroll.0.borrow().base_handle.clone(),
+                    move |row, cx| {
+                        let reader = weak.upgrade()?;
+                        let page = &reader.read(cx).page;
+                        Some(crate::views::minimap::row_shape(
+                            &page.text[page.rows.get(row)?.clone()],
+                        ))
+                    },
+                    cx,
+                );
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        uniform_list(
+                            "large-text",
+                            self.page.rows.len()
+                                + ((f32::from(self.controls_bottom) + 64.) / f32::from(row_height))
+                                    .ceil() as usize,
+                            cx.processor(move |v, range: Range<usize>, _, cx| {
+                                range
+                                    .map(|i| {
+                                        if i >= v.page.rows.len() {
+                                            return div().h(row_height);
+                                        }
+                                        v.display_row(
+                                            &v.page,
+                                            &v.page.rows[i],
+                                            row_height,
+                                            font_size,
+                                            cx,
+                                        )
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .with_width_from_item(self.page.widest_row)
+                        .with_horizontal_sizing_behavior(
+                            ListHorizontalSizingBehavior::Unconstrained,
+                        )
+                        .track_scroll(&self.scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .min_w_0(),
+                    )
+                    .child(minimap)
+                    .into_any_element()
             })
             .child(super::controls::floating_at(
                 "paged-controls",
@@ -678,7 +797,50 @@ impl Render for PagedReader {
     }
 }
 
-pub(super) fn text_row(text: &str, row_height: Pixels, font_size: Pixels, cx: &App) -> Div {
+impl PagedReader {
+    pub(super) fn display_row(
+        &self,
+        page: &TextPage,
+        row: &Range<usize>,
+        row_height: Pixels,
+        font_size: Pixels,
+        cx: &App,
+    ) -> Div {
+        let highlight = self
+            .search_selection
+            .as_ref()
+            .and_then(|range| visible_selection(page, row, range))
+            .map(|range| {
+                (
+                    range,
+                    HighlightStyle {
+                        background_color: Some(cx.theme().selection),
+                        ..Default::default()
+                    },
+                )
+            });
+        source_row(row_height, font_size, cx)
+            .child(StyledText::new(page.text[row.clone()].to_owned()).with_highlights(highlight))
+    }
+}
+fn visible_selection(
+    page: &TextPage,
+    row: &Range<usize>,
+    selection: &Range<u64>,
+) -> Option<Range<usize>> {
+    let start = row
+        .start
+        .max(selection.start.saturating_sub(page.start) as usize);
+    let end = row.end.min(selection.end.checked_sub(page.start)? as usize);
+    if start >= end {
+        return None;
+    }
+    page.text
+        .get(start..end)
+        .map(|_| (start - row.start)..(end - row.start))
+}
+
+fn source_row(row_height: Pixels, font_size: Pixels, cx: &App) -> Div {
     div()
         .h(row_height)
         .px_3()
@@ -686,13 +848,61 @@ pub(super) fn text_row(text: &str, row_height: Pixels, font_size: Pixels, cx: &A
         .font_family(crate::app::editor_font::family(cx))
         .whitespace_nowrap()
         .text_color(super::editor_ink(cx))
-        .child(text.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::PagedReader;
     use gpui_kit::{AppContext, TestAppContext, point, px};
+
+    #[gpui_kit::test]
+    fn paged_search_selects_an_offscreen_match_and_restores_its_offset(cx: &mut TestAppContext) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use superfile_core::session::ReadingPosition;
+        use superfile_services::paged::{PAGE_BYTES, read_page};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("source.txt");
+        let prefix = "a\n".repeat(PAGE_BYTES as usize);
+        let offset = prefix.len() as u64;
+        std::fs::write(&path, format!("{prefix}match 中文\nend\n")).unwrap();
+        let (handle, reader) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| PagedReader::readonly(read_page(&path, 0, false).unwrap()))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            reader.update(cx, |view, cx| view.find_in_active_source(window, cx));
+            window.render_frame(cx);
+            window.input("中文", cx);
+            window.click("page-find-next", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let match_offset = offset + "match ".len() as u64;
+        cx.update_window(handle, |_, window, cx| {
+            let view = reader.read(cx);
+            assert_eq!(
+                view.search_selection,
+                Some(match_offset..match_offset + "中文".len() as u64)
+            );
+            assert_eq!(view.page.start, match_offset);
+            let Some(ReadingPosition::Paged { offset }) = view.reading_position(cx) else {
+                panic!("expected a persisted page offset");
+            };
+            reader.update(cx, |view, cx| {
+                view.page = read_page(&path, 0, false).unwrap();
+                view.file_find = None;
+                view.search_selection = None;
+                view.restore_reading_position(offset, cx);
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| reader.read(cx).page.start), match_offset);
+    }
 
     #[gpui_kit::test]
     fn cancelled_restoration_preserves_generated_source_and_position(cx: &mut TestAppContext) {
@@ -723,10 +933,10 @@ mod tests {
                         .as_ref()
                         .is_some_and(|memory| memory.bytes() > 0)
                 );
-                view.suspend();
+                view.suspend(cx);
                 assert!(view.page.memory.is_none());
                 view.resume(cx);
-                view.suspend();
+                view.suspend(cx);
                 view.resume(cx);
             })
         });

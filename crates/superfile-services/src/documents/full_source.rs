@@ -9,11 +9,15 @@ use std::{
 };
 use superfile_core::{Document, DocumentKind};
 
+const LINE_STRIDE: usize = 256;
+
 /// A single retained source buffer and compact UTF-8 row boundaries.
 pub struct FullSource {
     pub path: PathBuf,
     text: String,
     offsets: Vec<u32>,
+    line_checkpoints: Vec<u32>,
+    lines: usize,
     pub widest_row: Option<usize>,
     modified: Option<SystemTime>,
     identity: (u64, u64),
@@ -79,10 +83,14 @@ impl FullSource {
     }
 
     pub fn line_row(&self, line: usize) -> Option<usize> {
-        let offset = match line {
-            0 => return None,
-            1 => 0,
-            n => self.text.match_indices('\n').nth(n - 2)?.0 + 1,
+        let index = line.checked_sub(1)?;
+        if index >= self.lines {
+            return None;
+        }
+        let start = *self.line_checkpoints.get(index / LINE_STRIDE)? as usize;
+        let offset = match index % LINE_STRIDE {
+            0 => start,
+            n => start + self.text[start..].match_indices('\n').nth(n - 1)?.0 + 1,
         };
         Some(self.row_at_offset(offset))
     }
@@ -141,17 +149,24 @@ pub(super) fn read_json(path: &Path, cancel: &Cancellation) -> Result<Option<Con
     // Count before allocating so blank-line-heavy inputs cannot overrun the
     // shared budget. The index contains byte boundaries, with no shaped text.
     let mut rows = 0;
-    for _ in row_ends(&text) {
+    let mut lines = 1;
+    for end in row_ends(&text) {
         if rows % 4096 == 0 {
             cancel.check()?;
         }
         rows += 1;
+        lines += usize::from(text.as_bytes()[end - 1] == b'\n');
     }
     let mut offsets = Vec::new();
-    let index_bytes = (rows + 1) * size_of::<u32>();
+    let checkpoints = lines.div_ceil(LINE_STRIDE);
+    let index_bytes = (rows + 1 + checkpoints) * size_of::<u32>();
     memory.try_grow_to(text.capacity() as u64 + index_bytes as u64)?;
     offsets.try_reserve_exact(rows + 1)?;
     offsets.push(0);
+    let mut line_checkpoints = Vec::new();
+    line_checkpoints.try_reserve_exact(checkpoints)?;
+    line_checkpoints.push(0);
+    let mut logical_line = 0;
     let mut widest_row = None;
     let mut widest = 0;
     let mut start = 0;
@@ -165,6 +180,12 @@ pub(super) fn read_json(path: &Path, cancel: &Cancellation) -> Result<Option<Con
             widest_row = Some(row);
         }
         offsets.push(end as u32);
+        if text.as_bytes()[end - 1] == b'\n' {
+            logical_line += 1;
+            if logical_line % LINE_STRIDE == 0 {
+                line_checkpoints.push(end as u32);
+            }
+        }
         start = end;
     }
     cancel.check()?;
@@ -172,6 +193,8 @@ pub(super) fn read_json(path: &Path, cancel: &Cancellation) -> Result<Option<Con
         path,
         text,
         offsets,
+        line_checkpoints,
+        lines,
         widest_row,
         modified,
         identity,
@@ -208,6 +231,29 @@ fn row_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_logical_lines_ignore_wrapped_display_rows() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("lines.json");
+        let long = "a".repeat(limits::TEXT_LINE_BYTES + 1);
+        let text = format!("{long}\n{}last", "中\r\n".repeat(LINE_STRIDE * 2 + 7));
+        std::fs::write(&path, text)?;
+        let Some(Content::FullSource(source)) = read_json(&path, &Default::default())? else {
+            panic!("long line should use full source");
+        };
+        assert_eq!(
+            source.row(source.line_row(1).unwrap()).unwrap().len(),
+            limits::TEXT_LAYOUT_RUN_BYTES
+        );
+        assert!(source.line_row(2).unwrap() > 1);
+        assert_eq!(
+            source.row(source.line_row(LINE_STRIDE * 2 + 9).unwrap()),
+            Some("last")
+        );
+        assert!(source.line_row(LINE_STRIDE * 2 + 10).is_none());
+        Ok(())
+    }
 
     #[test]
     fn json_with_a_long_utf8_line_keeps_the_complete_source() -> Result<()> {

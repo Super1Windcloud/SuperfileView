@@ -23,6 +23,7 @@ pub enum ExplorerEvent {
     NewFile(PathBuf),
     RemoveFolder(u64),
     TrashEntry(PathBuf),
+    TransferEntry(PathBuf, EntryTransfer),
     PlayFolder(PathBuf, bool),
     Error(String),
     ExpansionChanged(
@@ -97,9 +98,16 @@ enum FileMenuAction {
     CopyRelative,
     CopyAbsolute,
     Trash,
+    Transfer(EntryTransfer),
     RemoveFolder(u64),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EntryTransfer {
+    Rename,
+    Move,
+    Copy,
+}
 /// Only expanded directories are loaded, and only visible rows are rendered.
 pub struct Explorer {
     remote: Option<superfile_services::remote::Session>,
@@ -1337,6 +1345,14 @@ impl Explorer {
             (None, None),
             (Some("Move to Trash…"), Some(Trash)),
         ]);
+        if root_id.is_none() && self.remote.is_none() {
+            items.extend([
+                (None, None),
+                (Some("Rename…"), Some(Transfer(EntryTransfer::Rename))),
+                (Some("Move to Folder…"), Some(Transfer(EntryTransfer::Move))),
+                (Some("Copy to Folder…"), Some(Transfer(EntryTransfer::Copy))),
+            ]);
+        }
         if let Some(id) = root_id {
             items.extend([
                 (None, None),
@@ -1371,6 +1387,9 @@ impl Explorer {
                         CopyRelative => "copy_relative_path",
                         CopyAbsolute => "copy_absolute_path",
                         Trash => "trash",
+                        Transfer(EntryTransfer::Rename) => "rename",
+                        Transfer(EntryTransfer::Move) => "move",
+                        Transfer(EntryTransfer::Copy) => "copy",
                         RemoveFolder(_) => "remove_folder",
                     };
                     superfile_services::telemetry::file_event(
@@ -1400,6 +1419,9 @@ impl Explorer {
                             path.to_string_lossy().into_owned(),
                         )),
                         Trash => cx.emit(ExplorerEvent::TrashEntry(path.clone())),
+                        Transfer(transfer) => {
+                            cx.emit(ExplorerEvent::TransferEntry(path.clone(), transfer))
+                        }
                         RemoveFolder(id) => cx.emit(ExplorerEvent::RemoveFolder(id)),
                     }
                 }

@@ -1,4 +1,4 @@
-use super::{PagedReader, text_row};
+use super::PagedReader;
 use crate::app::reader_jobs::{self, JobClass, Priority};
 use crate::views::minimap::{ScrollMinimap, row_shape};
 use gpui_kit::{
@@ -14,12 +14,45 @@ const RETAINED_PAGES: usize = 5;
 
 #[derive(Default)]
 pub(super) struct ContinuousPages {
-    following: VecDeque<TextPage>,
+    pub(super) following: VecDeque<TextPage>,
     minimap: ScrollMinimap,
     pub(super) restart: bool,
 }
 
 impl PagedReader {
+    pub(super) fn visible_offset(&self, cx: &App) -> u64 {
+        let (row_height, y) = if self.continuous.is_none() {
+            self.source_editor.as_ref().map_or(
+                (
+                    px(22.) * self.text_scale,
+                    self.scroll.0.borrow().base_handle.offset().y,
+                ),
+                |editor| {
+                    let state = editor.edit.editor().read(cx);
+                    (
+                        state.line_height().unwrap_or(px(22.)),
+                        state.scroll_offset().y,
+                    )
+                },
+            )
+        } else {
+            (
+                px(22.) * self.text_scale,
+                self.scroll.0.borrow().base_handle.offset().y,
+            )
+        };
+        let mut row = (-y / row_height).max(0.) as usize;
+        for page in std::iter::once(&self.page)
+            .chain(self.continuous.iter().flat_map(|pages| &pages.following))
+        {
+            if let Some(range) = page.rows.get(row) {
+                return page.start + range.start as u64;
+            }
+            row -= page.rows.len();
+        }
+        self.page.start
+    }
+
     pub(super) fn keep_visible_page(&mut self) {
         let Some(pages) = &mut self.continuous else {
             return;
@@ -73,7 +106,7 @@ impl PagedReader {
         self.resume_scroll = point(px(0.), px(0.));
         self.expanded = false;
         self.error = None;
-        self.suspend();
+        self.suspend(cx);
         self.resume(cx);
     }
 
@@ -84,17 +117,20 @@ impl PagedReader {
         if self.task.is_some() || self.suspended || self.error.is_some() {
             return;
         }
-        let (start, end) = if before {
-            let Some(&start) = self.previous.last() else {
+        let (start, end, infer_start) = if before {
+            if let Some(start) = self.previous.last() {
+                (*start, Some(self.page.start), false)
+            } else if self.page.start > 0 && self.page.source.supports_full_search() {
+                (0, Some(self.page.start), true)
+            } else {
                 return;
-            };
-            (start, Some(self.page.start))
+            }
         } else {
             let last = pages.following.back().unwrap_or(&self.page);
             if !last.more {
                 return;
             }
-            (last.end, None)
+            (last.end, None, false)
         };
         let source = self.page.source.clone();
         let stamp = (self.page.total, self.page.modified, self.page.identity);
@@ -106,7 +142,11 @@ impl PagedReader {
             cancel,
             move |cancel| {
                 let page = if let Some(end) = end {
-                    source.read_segment_cancellable(start..end, cancel)?
+                    if infer_start {
+                        source.read_page_before(end, cancel)?
+                    } else {
+                        source.read_segment_cancellable(start..end, cancel)?
+                    }
                 } else {
                     source.read_cancellable(start, false, cancel)?
                 };
@@ -187,7 +227,9 @@ impl PagedReader {
         let busy = self.task.is_some();
         let can_load = !self.suspended && !busy && self.error.is_none();
         let has_next = can_load && last.more;
-        let has_previous = can_load && !self.previous.is_empty();
+        let has_previous = can_load
+            && (!self.previous.is_empty()
+                || (self.page.start > 0 && self.page.source.supports_full_search()));
         let can_edit = self
             .source_editor
             .as_ref()
@@ -295,6 +337,7 @@ impl PagedReader {
                                     "continuous-text",
                                     rows,
                                     cx.processor(move |view, range: Range<usize>, _, cx| {
+                                        let view = &*view;
                                         let cx = &*cx;
                                         let mut offset = 0;
                                         std::iter::once(&view.page)
@@ -314,11 +357,8 @@ impl PagedReader {
                                                     .min(page.rows.len());
                                                 offset += page.rows.len();
                                                 page.rows[start..end].iter().map(move |row| {
-                                                    text_row(
-                                                        &page.text[row.clone()],
-                                                        row_height,
-                                                        font_size,
-                                                        cx,
+                                                    view.display_row(
+                                                        page, row, row_height, font_size, cx,
                                                     )
                                                 })
                                             })

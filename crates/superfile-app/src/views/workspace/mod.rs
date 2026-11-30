@@ -146,7 +146,7 @@ pub struct Workspace {
     usage_activation: Option<Subscription>,
     telemetry_edited: std::collections::HashSet<EntityId>,
     autosave: std::collections::HashMap<EntityId, (Subscription, Option<Task<()>>)>,
-    save_queue: std::collections::VecDeque<EntityId>,
+    save_queue: std::collections::VecDeque<(EntityId, bool)>,
     confirm_task: Option<Task<()>>,
     close_request: Option<editing::CloseRequest>,
     recovery_keys: std::collections::HashMap<EntityId, String>,
@@ -475,6 +475,20 @@ impl Workspace {
                     cx.notify();
                 }
             }));
+
+        let mut save_revision = crate::app::file_policy::save_revision(cx);
+        workspace
+            .subscriptions
+            .push(cx.observe_global_in::<crate::app::file_policy::Settings>(
+                window,
+                move |view, window, cx| {
+                    let next = crate::app::file_policy::save_revision(cx);
+                    if next != save_revision {
+                        save_revision = next;
+                        view.reschedule_autosaves(window, cx);
+                    }
+                },
+            ));
 
         workspace.usage_activation =
             Some(cx.observe_window_activation(window, |view, window, cx| {

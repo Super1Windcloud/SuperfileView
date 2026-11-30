@@ -14,7 +14,7 @@ impl Reader {
                 html: Some((view, true)),
                 ..
             } => view.read(cx).can_find(),
-            Renderer::Paged { view, .. } => view.read(cx).source_editor.is_some(),
+            Renderer::Paged { view, .. } => view.read(cx).can_find_file(),
             _ => self.source().is_some(),
         }
     }
@@ -42,10 +42,7 @@ impl Reader {
                 return;
             }
             Renderer::Paged { view, .. } => {
-                if let Some(editor) = &view.read(cx).source_editor {
-                    let find = editor.find.clone();
-                    find.update(cx, |find, cx| find.show(false, window, cx));
-                }
+                view.update(cx, |view, cx| view.find_in_active_source(window, cx));
                 return;
             }
             _ => {}
@@ -270,26 +267,45 @@ impl Reader {
         }
     }
     pub fn reveal_anchor(&mut self, anchor: &str, window: &mut Window, cx: &mut App) {
-        if let Some((line, offset)) = anchor
-            .strip_prefix("superfile-source-line-")
-            .and_then(|s| s.split_once('/'))
-            .and_then(|(l, b)| Some((l.parse::<usize>().ok()?, b.parse::<u64>().ok()?)))
-        {
+        if let Some(value) = anchor.strip_prefix("superfile-source-line-") {
+            let mut fields = value.split('/');
+            let Some(line) = fields.next().and_then(|field| field.parse::<usize>().ok()) else {
+                return;
+            };
+            let offset = fields.next().and_then(|field| field.parse::<u64>().ok());
+            let columns = fields
+                .next()
+                .and_then(|field| field.parse::<usize>().ok())
+                .zip(fields.next().and_then(|field| field.parse::<usize>().ok()))
+                .map(|(start, end)| start..end);
             if let Some(source) = self.source() {
                 use gpui_kit::component::input::RopeExt;
                 source.edit.editor().update(cx, |editor, cx| {
-                    let row = line.saturating_sub(1);
-                    let range =
-                        editor.text().line_start_offset(row)..editor.text().line_end_offset(row);
+                    let row = line
+                        .saturating_sub(1)
+                        .min(editor.text().lines_len().saturating_sub(1));
+                    let start = editor.text().line_start_offset(row);
+                    let end = editor.text().line_end_offset(row);
+                    let line = editor.text().slice(start..end).to_string();
+                    let range = columns
+                        .clone()
+                        .filter(|range| line.get(range.clone()).is_some())
+                        .map_or(start..end, |range| {
+                            (start + range.start)..(start + range.end)
+                        });
                     editor.set_selected_range(range, cx);
                     let height = editor.line_height().unwrap_or(px(20.));
                     editor.set_scroll_offset(point(px(0.), -height * row as f32), cx);
                 });
                 self.set_preview(false, cx);
             } else if let Renderer::Surface(view) = &self.renderer {
-                view.go_to_line(line, cx);
-            } else if let Renderer::Paged { view, .. } = &self.renderer {
-                view.update(cx, |v, cx| v.reveal_offset(offset, window, cx));
+                view.reveal_text_match(line, offset, columns.map_or(0, |range| range.len()), cx);
+            } else if let Renderer::Paged { view, .. } = &self.renderer
+                && let Some(offset) = offset
+            {
+                view.update(cx, |v, cx| {
+                    v.reveal_offset(offset, columns.unwrap_or_default(), window, cx)
+                });
                 self.set_preview(false, cx);
             }
             return;

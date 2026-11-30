@@ -13,7 +13,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 use superfile_services::{
     locale::tr,
-    workspace_search::{self, Replacement, Results},
+    workspace_search::{self, Options, Replacement, Results},
 };
 
 struct ContentSearch {
@@ -21,6 +21,8 @@ struct ContentSearch {
     roots: Vec<PathBuf>,
     query: Entity<InputState>,
     replacement: Entity<InputState>,
+    path_filter: Entity<InputState>,
+    options: Options,
     results: Results,
     preview: Option<Replacement>,
     offset: usize,
@@ -105,13 +107,18 @@ impl Workspace {
         let view = cx.new(|cx| {
             let query = cx.new(|cx| InputState::new(window, cx));
             let replacement = cx.new(|cx| InputState::new(window, cx));
+            let path_filter = cx.new(|cx| InputState::new(window, cx));
             let subscriptions = vec![
+                cx.subscribe(&path_filter, |view: &mut ContentSearch, _, event, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        view.restart_search(cx);
+                    }
+                }),
                 cx.subscribe(
                     &query,
                     |view: &mut ContentSearch, _, event, cx| match event {
                         InputEvent::Change => {
-                            view.offset = 0;
-                            view.search(cx);
+                            view.restart_search(cx);
                         }
                         InputEvent::PressEnter { .. } => view.search(cx),
                         _ => {}
@@ -129,6 +136,8 @@ impl Workspace {
                 roots: if local { roots } else { Vec::new() },
                 query,
                 replacement,
+                path_filter,
+                options: Options::default(),
                 results: Default::default(),
                 preview: None,
                 offset: 0,
@@ -228,6 +237,11 @@ impl Workspace {
 }
 
 impl ContentSearch {
+    fn restart_search(&mut self, cx: &mut Context<Self>) {
+        self.offset = 0;
+        self.search(cx);
+    }
+
     fn search(&mut self, cx: &mut Context<Self>) {
         self.pending = None;
         self.preview = None;
@@ -241,6 +255,8 @@ impl ContentSearch {
         }
         let roots = self.roots.clone();
         let offset = self.offset;
+        self.options.path_contains = self.path_filter.read(cx).value().to_string();
+        let options = self.options.clone();
         let (cancel, guard) = superfile_services::work::Cancellation::task();
         self.pending = Some(cx.spawn(async move |view, cx| {
             let _guard = guard;
@@ -249,7 +265,9 @@ impl ContentSearch {
                 .await;
             let result = cx
                 .background_executor()
-                .spawn(async move { workspace_search::search(&roots, &query, offset, &cancel) })
+                .spawn(async move {
+                    workspace_search::search(&roots, &query, &options, offset, &cancel)
+                })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.busy = false;
@@ -266,6 +284,7 @@ impl ContentSearch {
     fn compare(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.query.read(cx).value().to_string();
         let replace = self.replacement.read(cx).value().to_string();
+        let options = self.options.clone();
         let (cancel, guard) = superfile_services::work::Cancellation::task();
         self.preview = None;
         self.busy = true;
@@ -274,9 +293,9 @@ impl ContentSearch {
             let current = replace.clone();
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { workspace_search::replacement(&path, &query, &replace, &cancel) },
-                )
+                .spawn(async move {
+                    workspace_search::replacement(&path, &query, &replace, &options, &cancel)
+                })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.busy = false;
@@ -316,15 +335,18 @@ impl ContentSearch {
         &self,
         path: PathBuf,
         line: usize,
-        offset: Option<usize>,
+        offset: Option<u64>,
+        range: std::ops::Range<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let _ = self.workspace.update(cx, |workspace, cx| {
             workspace.open_path(path.clone(), window, cx);
             let anchor = format!(
-                "superfile-source-line-{line}/{}",
-                offset.unwrap_or_default()
+                "superfile-source-line-{line}/{}/{}/{}",
+                offset.map_or_else(|| "-".to_owned(), |v| v.to_string()),
+                range.start,
+                range.end
             );
             if let Some(reader) = workspace
                 .active
@@ -341,8 +363,9 @@ impl ContentSearch {
 
 impl Render for ContentSearch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::views::sync_input_placeholder(&self.query, tr("Find literal text"), window, cx);
+        crate::views::sync_input_placeholder(&self.query, tr("Find in files"), window, cx);
         crate::views::sync_input_placeholder(&self.replacement, tr("Replace with"), window, cx);
+        crate::views::sync_input_placeholder(&self.path_filter, tr("Path contains"), window, cx);
         let page = superfile_services::limits::WORKSPACE_SEARCH_RESULTS;
         let status = if self.roots.is_empty() {
             tr("Open a local folder to search its files")
@@ -364,9 +387,31 @@ impl Render for ContentSearch {
                     .child(Input::new(&self.query).small().flex_1())
                     .child(Input::new(&self.replacement).small().flex_1()),
             )
-            .child(div().text_xs().child(tr(
-                "Search local text files up to 32 MiB. Replacement applies to the selected file.",
-            )))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Input::new(&self.path_filter).small().flex_1())
+                    .child(
+                        Button::new("content-match-case")
+                            .small()
+                            .label(tr("Match case"))
+                            .when(self.options.case_sensitive, |b| b.outline())
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.options.case_sensitive = !v.options.case_sensitive;
+                                v.restart_search(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("content-use-regex")
+                            .small()
+                            .label(tr("Use regular expression"))
+                            .when(self.options.regular_expression, |b| b.outline())
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.options.regular_expression = !v.options.regular_expression;
+                                v.restart_search(cx);
+                            })),
+                    ),
+            )
             .child(
                 v_flex()
                     .id("content-results")
@@ -378,12 +423,17 @@ impl Render for ContentSearch {
                         let edit = target.clone();
                         let line = hit.line;
                         let offset = hit.byte_offset;
+                        let range = hit.range_in_line.clone();
+                        let mut highlight = hit.excerpt_match.clone();
                         let relative = self
                             .roots
                             .iter()
                             .find_map(|r| target.strip_prefix(r).ok())
                             .unwrap_or(&target);
-                        let label = format!("{}:{line}   {}", relative.display(), hit.excerpt);
+                        let mut label = format!("{}:{line}:{}   ", relative.display(), hit.column);
+                        highlight.start += label.len();
+                        highlight.end += label.len();
+                        label.push_str(&hit.excerpt);
                         h_flex()
                             .gap_1()
                             .child(
@@ -391,16 +441,24 @@ impl Render for ContentSearch {
                                     .small()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().truncate().child(label))
+                                    .child(div().truncate().child(
+                                        StyledText::new(label).with_highlights([(
+                                            highlight,
+                                            HighlightStyle {
+                                                background_color: Some(cx.theme().selection),
+                                                ..Default::default()
+                                            },
+                                        )]),
+                                    ))
                                     .on_click(cx.listener(move |v, _, w, cx| {
-                                        v.jump(target.clone(), line, offset, w, cx)
+                                        v.jump(target.clone(), line, offset, range.clone(), w, cx)
                                     })),
                             )
                             .child(
                                 Button::new(("content-diff", i))
                                     .small()
                                     .label(tr("Preview replacement"))
-                                    .disabled(self.busy)
+                                    .disabled(self.busy || !hit.replaceable)
                                     .on_click(cx.listener(move |v, _, w, cx| {
                                         v.compare(edit.clone(), w, cx)
                                     })),
@@ -417,13 +475,32 @@ impl Render for ContentSearch {
                             .text_color(cx.theme().muted_foreground)
                             .child(status),
                     )
-                    .when(self.results.unreadable > 0, |bar| {
-                        bar.child(format!(
-                            "{} {}",
-                            tr("Unreadable or non-text files"),
-                            self.results.unreadable
-                        ))
-                    })
+                    .when(
+                        self.results.unreadable + self.results.incomplete > 0,
+                        |bar| {
+                            let details = self
+                                .results
+                                .skipped_paths
+                                .iter()
+                                .map(|path| path.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            bar.child(
+                                div()
+                                    .id("content-skipped-files")
+                                    .text_sm()
+                                    .child(format!(
+                                        "{} {}",
+                                        tr("Skipped or partially searched files"),
+                                        self.results.unreadable + self.results.incomplete
+                                    ))
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(details.clone())
+                                            .build(window, cx)
+                                    }),
+                            )
+                        },
+                    )
                     .child(
                         Button::new("content-prev")
                             .small()
@@ -484,6 +561,47 @@ mod tests {
     use super::{Workspace, workspace_search};
     use gpui_kit::{AppContext, TestAppContext, WindowOptions};
     #[gpui_kit::test]
+    fn workspace_search_selects_the_second_match_on_the_same_line(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let path = root.join("records.txt");
+        std::fs::write(&path, "中 first first end\n").unwrap();
+        let (handle, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::remote::init(Default::default(), cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| Workspace::new(Some(path.clone()), w, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.roots.push(root.clone());
+                ws.search_contents(w, cx);
+            });
+            w.render_frame(cx);
+            w.input("first", cx);
+        })
+        .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.click(("content-hit", 1usize), cx);
+            let editor = workspace
+                .read(cx)
+                .active_reader()
+                .unwrap()
+                .editor()
+                .unwrap();
+            assert_eq!(editor.read(cx).selected_range(), 10..15);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn workspace_replace_respects_manual_save_and_rejects_an_outdated_preview(
         cx: &mut TestAppContext,
     ) {
@@ -491,8 +609,10 @@ mod tests {
         let path = dir.path().join("example.txt");
         std::fs::write(&path, "before\nbefore\n").unwrap();
         let cancel = superfile_services::work::Cancellation::default();
-        let replacement =
-            || workspace_search::replacement(&path, "before", "after", &cancel).unwrap();
+        let replacement = || {
+            workspace_search::replacement(&path, "before", "after", &Default::default(), &cancel)
+                .unwrap()
+        };
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);

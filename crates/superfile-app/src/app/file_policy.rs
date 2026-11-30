@@ -1,12 +1,28 @@
 use gpui_kit::*;
 use superfile_services::preferences::{DefaultView, FilePolicy, save_file_policy};
 
-struct Settings {
+pub(crate) struct Settings {
     policy: FilePolicy,
     write: Option<Task<()>>,
     save_revision: u64,
 }
 impl Global for Settings {}
+
+impl Settings {
+    fn set_policy(&mut self, policy: FilePolicy) {
+        if self.policy.save_mode != policy.save_mode {
+            self.save_revision = self.save_revision.wrapping_add(1);
+        }
+        self.policy = policy;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_save_mode(mode: superfile_services::preferences::SaveMode, cx: &mut App) {
+    let mut policy = current(cx);
+    policy.save_mode = mode;
+    cx.global_mut::<Settings>().set_policy(policy);
+}
 
 pub(crate) fn init(policy: FilePolicy, cx: &mut App) {
     cx.set_global(Settings {
@@ -37,10 +53,7 @@ pub(crate) fn change(cx: &mut App, update: impl FnOnce(&mut FilePolicy)) {
         return;
     }
     let state = cx.global_mut::<Settings>();
-    if state.policy.save_mode != policy.save_mode {
-        state.save_revision += 1;
-    }
-    state.policy = policy;
+    state.set_policy(policy);
     let previous = state.write.take();
     let task = cx.spawn(async move |cx| {
         if let Some(previous) = previous {

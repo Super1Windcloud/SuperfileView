@@ -219,3 +219,147 @@ mod tests {
         Ok(())
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Transfer {
+    Move,
+    Copy,
+}
+
+pub fn transfer(
+    source: &Path,
+    destination: &Path,
+    action: Transfer,
+    cancel: &crate::work::Cancellation,
+) -> Result<()> {
+    use std::fs;
+    cancel.check()?;
+    let source_parent = source
+        .parent()
+        .context("File has no parent")?
+        .canonicalize()?;
+    let target_parent = destination
+        .parent()
+        .context("Destination has no parent")?
+        .canonicalize()?;
+    let source = source_parent.join(source.file_name().context("Missing source name")?);
+    let target = target_parent.join(
+        destination
+            .file_name()
+            .context("Missing destination name")?,
+    );
+    let metadata = fs::symlink_metadata(&source)?;
+    ensure!(source != target, "Source and destination are the same");
+    ensure!(
+        !metadata.is_dir() || !target.starts_with(&source),
+        "Cannot place a directory inside itself"
+    );
+    if !metadata.is_dir() {
+        crate::sqlite::ensure_transferable(&source, Some(&target))?;
+    }
+    if action == Transfer::Move {
+        return crate::platform::replacement::rename_new(&source, &target);
+    }
+    let stage = tempfile::Builder::new()
+        .prefix(".superfile-copy-")
+        .tempdir_in(&target_parent)?;
+    let staged = stage.path().join("item");
+    let mut pending = vec![(source, staged.clone())];
+    while let Some((source, target)) = pending.pop() {
+        cancel.check()?;
+        let metadata = fs::symlink_metadata(&source)?;
+        if metadata.is_dir() {
+            fs::create_dir(&target)?;
+            for child in fs::read_dir(source)? {
+                cancel.check()?;
+                let child = child?;
+                pending.push((child.path(), target.join(child.file_name())));
+            }
+        } else {
+            ensure!(
+                metadata.is_file(),
+                "Copies support regular files and directories"
+            );
+            crate::sqlite::ensure_transferable(&source, None)?;
+            let mut input = fs::File::open(&source)?;
+            ensure!(input.metadata()?.is_file(), "Source changed during copy");
+            let mut output = fs::File::create(&target)?;
+            let written = cancel.copy(&mut input, &mut output)?;
+            let after = input.metadata()?;
+            ensure!(
+                written == metadata.len()
+                    && written == after.len()
+                    && after.modified().ok() == metadata.modified().ok(),
+                "Source changed during copy"
+            );
+            let times = fs::FileTimes::new();
+            if let Ok(modified) = metadata.modified() {
+                output.set_times(times.set_modified(modified))?;
+            }
+            output.sync_all()?;
+            // Windows staging stays deletable even when the source is read-only.
+            #[cfg(unix)]
+            output.set_permissions(metadata.permissions())?;
+        }
+    }
+    cancel.check()?;
+    crate::platform::replacement::rename_new(&staged, &target)
+}
+
+pub fn relocated_path(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    let suffix = path.strip_prefix(old).ok()?;
+    Some(if suffix.as_os_str().is_empty() {
+        new.to_owned()
+    } else {
+        new.join(suffix)
+    })
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn transfers_keep_a_live_sqlite_database_with_its_sidecars() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("active.sqlite3");
+        let destination = directory.path().join("destination.sqlite3");
+        let db = rusqlite::Connection::open(&source)?;
+        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE content(value TEXT); INSERT INTO content VALUES ('latest');")?;
+        assert!(directory.path().join("active.sqlite3-wal").exists());
+        let cancel = Default::default();
+        assert!(transfer(&source, &destination, Transfer::Move, &cancel).is_err());
+        assert!(transfer(&source, &destination, Transfer::Copy, &cancel).is_err());
+        assert!(!destination.exists());
+        assert_eq!(
+            db.query_row("SELECT value FROM content", [], |row| row
+                .get::<_, String>(0))?,
+            "latest"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn transfers_publish_without_overwrite_and_refuse_recursion() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("folder");
+        let copied = directory.path().join("copy");
+        let moved = directory.path().join("moved");
+        fs::create_dir(&source)?;
+        fs::write(source.join("data.txt"), "source")?;
+        let cancel = Default::default();
+        assert!(transfer(&source, &source.join("nested"), Transfer::Copy, &cancel).is_err());
+        assert!(transfer(&source, &source.join("nested"), Transfer::Move, &cancel).is_err());
+        transfer(&source, &copied, Transfer::Copy, &cancel)?;
+        assert_eq!(fs::read_to_string(copied.join("data.txt"))?, "source");
+        fs::write(copied.join("data.txt"), "destination")?;
+        assert!(transfer(&source, &copied, Transfer::Move, &cancel).is_err());
+        assert!(transfer(&source, &copied, Transfer::Copy, &cancel).is_err());
+        assert_eq!(fs::read_to_string(copied.join("data.txt"))?, "destination");
+        transfer(&source, &moved, Transfer::Move, &cancel)?;
+        assert!(!source.exists());
+        assert_eq!(fs::read_to_string(moved.join("data.txt"))?, "source");
+        Ok(())
+    }
+}

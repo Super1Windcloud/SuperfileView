@@ -628,6 +628,9 @@ impl Workspace {
                         view.choose_new_file_in(path.clone(), window, cx)
                     }
                     ExplorerEvent::TrashEntry(path) => view.confirm_trash(path.clone(), window, cx),
+                    ExplorerEvent::TransferEntry(path, action) => {
+                        view.choose_transfer(path.clone(), *action, window, cx)
+                    }
                     ExplorerEvent::RemoveFolder(root_id) => {
                         view.remove_folder(*root_id, window, cx)
                     }

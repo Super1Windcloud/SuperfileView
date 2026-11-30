@@ -1,7 +1,10 @@
 //! Application preferences and workspace state backed by the shared SQLite store.
 use crate::storage::{self, set_setting, setting};
 use anyhow::Result;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 pub(crate) fn directory() -> Result<PathBuf> {
     crate::platform::data_directory()
@@ -140,6 +143,25 @@ pub fn remember_recent_workspace(mut workspace: RecentWorkspace) -> Result<Vec<R
     tx.commit()?;
     Ok(recent)
 }
+pub fn relocate_recent_workspaces(old: &Path, new: &Path) -> Result<Vec<RecentWorkspace>> {
+    let mut db = storage::open()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut recent = recent_at(&tx)?;
+    for workspace in recent
+        .iter_mut()
+        .filter(|workspace| !crate::remote::is_remote_id(&workspace.id))
+    {
+        for path in &mut workspace.folders {
+            if let Some(next) = crate::workspace::relocated_path(path, old, new) {
+                *path = next;
+            }
+        }
+    }
+    save_recent_at(&tx, &recent)?;
+    tx.commit()?;
+    Ok(recent)
+}
+
 pub fn remove_recent_workspace(id: &str) -> Result<Vec<RecentWorkspace>> {
     let mut db = storage::open()?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

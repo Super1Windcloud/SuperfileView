@@ -266,6 +266,7 @@ impl Reader {
         }
         let position = match &self.renderer {
             Renderer::Surface(view) => view.reading_position(cx),
+            Renderer::Paged { view, .. } => view.read(cx).reading_position(cx),
             _ => self.source().and_then(|source| {
                 let editor = source.edit.editor().read(cx);
                 let offset = editor.scroll_offset();
@@ -296,6 +297,10 @@ impl Reader {
     ) {
         if let Renderer::Surface(view) = &self.renderer {
             view.restore_position(position, cx);
+        } else if let Renderer::Paged { view, .. } = &self.renderer
+            && let superfile_core::session::ReadingPosition::Paged { offset } = position
+        {
+            view.update(cx, |view, cx| view.restore_reading_position(*offset, cx));
         } else if let superfile_core::session::ReadingPosition::Text {
             cursor,
             horizontal,
@@ -343,7 +348,7 @@ impl Reader {
             projection.set_active(false, cx);
         }
         if let Renderer::Paged { view, .. } = &self.renderer {
-            view.update(cx, |view, _| view.suspend());
+            view.update(cx, |view, cx| view.suspend(cx));
         }
         if let Renderer::Paged {
             html: Some((view, _)),

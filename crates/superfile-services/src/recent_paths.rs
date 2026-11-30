@@ -46,6 +46,7 @@ impl History {
 enum Change<'a> {
     Remember(Kind, &'a Path),
     Remove(Kind, &'a Path),
+    Relocate(&'a Path, &'a Path),
 }
 
 pub fn load() -> Result<History> {
@@ -58,6 +59,10 @@ pub fn remember(kind: Kind, path: &Path) -> Result<History> {
 }
 pub fn remove(kind: Kind, path: &Path) -> Result<History> {
     update_at(&mut storage::open()?, Some(Change::Remove(kind, path)))
+}
+
+pub fn relocate(old: &Path, new: &Path) -> Result<History> {
+    update_at(&mut storage::open()?, Some(Change::Relocate(old, new)))
 }
 
 fn update_at(db: &mut rusqlite::Connection, change: Option<Change<'_>>) -> Result<History> {
@@ -110,6 +115,20 @@ fn update_at(db: &mut rusqlite::Connection, change: Option<Change<'_>>) -> Resul
                 paths.truncate(CAPACITY);
             }
             Change::Remove(kind, path) => history.remove(kind, path),
+            Change::Relocate(old, new) => {
+                for kind in [Kind::File, Kind::Directory] {
+                    let entries = history.paths_mut(kind);
+                    let mut seen = std::collections::HashSet::new();
+                    for path in entries.iter_mut() {
+                        if let Some(path_at_destination) =
+                            crate::workspace::relocated_path(path, old, new)
+                        {
+                            *path = path_at_destination;
+                        }
+                    }
+                    entries.retain(|path| seen.insert(path.clone()));
+                }
+            }
         }
     }
     if seed || changed {

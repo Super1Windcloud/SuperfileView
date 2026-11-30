@@ -192,3 +192,53 @@ fn saved_text_preserves_extended_attributes() -> Result<()> {
     }
     Ok(())
 }
+
+/// Rename within a volume without replacing an entry created after validation.
+pub(crate) fn rename_new(source: &Path, target: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let source = CString::new(source.as_os_str().as_bytes())?;
+        let target = CString::new(target.as_os_str().as_bytes())?;
+        // SAFETY: Both pathname buffers are nul-terminated and live for the call.
+        #[cfg(target_os = "macos")]
+        let result =
+            unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) } as i64;
+        // SAFETY: The arguments match renameat2, including its no-replacement flag.
+        #[cfg(target_os = "linux")]
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                source.as_ptr(),
+                libc::AT_FDCWD,
+                target.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("Cannot move item without replacing the destination");
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::{
+            Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW},
+            core::PCWSTR,
+        };
+        let source: Vec<u16> = source.as_os_str().encode_wide().chain([0]).collect();
+        let target: Vec<u16> = target.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: Both wide strings are nul-terminated and live for the call.
+        unsafe {
+            MoveFileExW(
+                PCWSTR(source.as_ptr()),
+                PCWSTR(target.as_ptr()),
+                MOVE_FILE_FLAGS(0),
+            )
+        }
+        .context("Cannot move item without replacing the destination")?;
+    }
+    Ok(())
+}

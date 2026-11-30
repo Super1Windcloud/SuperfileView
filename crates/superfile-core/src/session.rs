@@ -15,6 +15,9 @@ pub enum ReadingPosition {
     FullSource {
         row: usize,
     },
+    Paged {
+        offset: u64,
+    },
     Pdf {
         page: usize,
         fit_page: bool,

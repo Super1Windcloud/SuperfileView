@@ -10,7 +10,7 @@ use crate::{
 use gpui_kit::{
     base::InteractiveElementExt as _,
     component::{
-        ActiveTheme, Icon, Sizable, WindowExt,
+        ActiveTheme, Disableable, Icon, Sizable, WindowExt,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         h_flex,
         menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
@@ -188,6 +188,38 @@ impl Render for Workspace {
                 (!self.tabs.is_empty() || self.pending_open_path().is_some())
                     && !self.file_fullscreen,
                 |view| view.child(tab_bar),
+            )
+            .when_some(
+                self.active_reader()
+                    .filter(|reader| reader.document.source_missing)
+                    .map(|reader| reader.is_dirty()),
+                |viewer, dirty| {
+                    let tr = superfile_services::locale::tr;
+                    viewer.child(
+                        h_flex()
+                            .id("source-missing")
+                            .px_3()
+                            .py_1()
+                            .gap_2()
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .flex_1()
+                                    .child(tr("The original file is missing.")),
+                            )
+                            .child(
+                                Button::new("locate-source")
+                                    .small()
+                                    .label(tr("Locate File…"))
+                                    .disabled(dirty || self.picking)
+                                    .on_click(
+                                        cx.listener(|v, _, w, cx| v.locate_missing_source(w, cx)),
+                                    ),
+                            ),
+                    )
+                },
             )
             .child(
                 div()
