@@ -25,7 +25,11 @@ superfile-app -> superfile-services -> superfile-core
 ---
 
 ## 3. Cross-Platform Invariants
-Every implementation must run natively and reliably on Windows, macOS, and Linux:
+Windows, macOS, and Linux are required targets for every feature, bug fix, and refactor. Apply this requirement to shared code, platform adapters, dependencies, tests, build scripts, packaging, and CI configuration. A change developed on macOS must preserve the affected workflows on Windows and Linux, including session restore, file opening, and UI actions when those workflows are touched.
+
+- Keep shared behavior in shared code. Isolate operating-system APIs, dependencies, and resources behind target-specific adapters with explicit platform guards. Where an OS capability is unavailable, handle it gracefully and keep the rest of the workflow usable.
+- Use cross-platform path and process APIs. For affected workflows, account for Windows drive and UNC paths, filesystem case sensitivity, permissions and file locking, and the desktop or shell capabilities available on each target. Apply the platform-specific invariants below where relevant.
+
 1. **Windows File Locking (Sharing Violations)**:
    - On Windows, open file descriptors prevent file renaming/replacement (`ERROR_SHARING_VIOLATION` / `os error 5`).
    - Always drop/close file handles and reader instances before calling `NamedTempFile::persist` or replacing target files atomically.
@@ -80,16 +84,16 @@ This project defines three specialized subagents to coordinate engineering and r
 ### `cross-platform-qa`
 - **Focus**: Verification, test automation, and multi-OS matrix compliance.
 - **Responsibilities**:
-  - Execute full test matrix: `cargo test --workspace --locked`.
+  - Execute the full workspace test suite on macOS: `cargo test --workspace --locked`.
   - Enforce clean lints: `cargo clippy --workspace --all-targets --locked -- -D warnings`.
   - Enforce formatting: `cargo fmt --all --check`.
   - Validate architecture and locale scripts: `python scripts/check-locales.py` and `python scripts/check-architecture.py`.
-  - Ensure zero regression on all target platforms.
+  - Review affected behavior against the cross-platform invariants in Section 3 and report the checks actually run under Section 5.
 
 ---
 
 ## 5. Verification Commands
-Run the following verification suite before submitting any changes:
+Run the following verification suite on macOS before submitting any changes:
 ```powershell
 # Format check
 cargo fmt --all --check
@@ -104,6 +108,11 @@ cargo test --workspace --locked
 python scripts/check-locales.py
 python scripts/check-architecture.py
 ```
+
+macOS is the required platform for routine build and test verification. Run additional Windows or Linux checks when explicitly requested or required by an applicable release procedure. The implementation requirements in Section 3 apply to all three platforms.
+
+- Report which checks ran and on which platform. Distinguish compilation and headless tests from native runtime checks, and state the blocker for any required check that could not run.
+- Use existing build workflows and available validation environments. Add or reintroduce dedicated compatibility CI jobs only when explicitly requested.
 
 Before completing **every task in this repository**, automatically launch the application from the existing workspace after the required checks:
 
