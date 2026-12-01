@@ -238,7 +238,9 @@ pub(crate) fn rename_new(source: &Path, target: &Path) -> Result<()> {
                 MOVE_FILE_FLAGS(0),
             )
         }
-        .context("Cannot move item without replacing the destination")?;
+        .map_err(|error| {
+            anyhow::anyhow!("Cannot move item without replacing the destination: {error}")
+        })?;
     }
     Ok(())
 }
