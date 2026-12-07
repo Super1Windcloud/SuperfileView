@@ -138,7 +138,6 @@ pub(crate) fn open_with(
         let offset = drag.read(cx).offset(window.viewport_size());
         build(dialog, window, cx, &drag)
             .overlay_closable(false)
-            .keyboard(false)
             .on_ok(|_, _, _| false)
             .left(offset.x)
             .top(offset.y)
@@ -250,18 +249,23 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn only_the_close_icon_dismisses_the_top_dialog(cx: &mut TestAppContext) {
+    fn escape_dismisses_only_the_top_dialog(cx: &mut TestAppContext) {
         use gpui_kit::component::WindowExt;
+        use gpui_kit::component::input::{Input, InputState};
         let handle = host(cx);
         cx.update_window(handle, |_, window, cx| {
             super::open(window, cx, |dialog, _, _, _| dialog.title("First"));
-            super::open(window, cx, |dialog, _, _, _| dialog.title("Second"));
+            let input = cx.new(|cx| InputState::new(window, cx));
+            let field = input.clone();
+            super::open(window, cx, move |dialog, _, _, _| {
+                dialog.title("Second").child(Input::new(&field))
+            });
             window.click_at("dialog-1", point(px(12.), px(72.)), cx);
-            window.press("escape", cx);
+            input.update(cx, |input, cx| input.focus(window, cx));
             window.press("enter", cx);
             window.render_frame(cx);
             assert!(window.try_find("dialog-1").is_some());
-            window.within("dialog-1").click("close", cx);
+            window.press("escape", cx);
             window.render_frame(cx);
         })
         .unwrap();
@@ -270,7 +274,7 @@ mod tests {
             window.render_frame(cx);
             assert!(window.has_active_dialog(cx));
             assert!(window.try_find("dialog-1").is_none());
-            window.click("close", cx);
+            window.press("escape", cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -293,12 +297,11 @@ mod tests {
                 &["Cancel", "Delete"],
                 cx,
             );
-            window.press("escape", cx);
             assert_eq!(answer.try_recv().unwrap(), None);
             window.click(("prompt-choice", 1usize), cx);
             assert_eq!(answer.try_recv().unwrap(), Some(1));
             assert!(window.has_active_dialog(cx));
-            window.click("close", cx);
+            window.press("escape", cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -306,6 +309,29 @@ mod tests {
             assert!(!window.has_active_dialog(cx))
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn escape_without_a_prompt_selection_cancels(cx: &mut TestAppContext) {
+        use gpui_kit::{PromptLevel, component::WindowExt};
+        let handle = host(cx);
+        let mut answer = cx
+            .update_window(handle, |_, window, cx| {
+                let answer = crate::views::prompt::before_closing(
+                    window,
+                    PromptLevel::Warning,
+                    "Save changes before closing?",
+                    None,
+                    &["Save", "Don't Save", "Cancel"],
+                    cx,
+                );
+                window.press("escape", cx);
+                assert!(!window.has_active_dialog(cx));
+                answer
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(answer.try_recv().is_err());
     }
 
     #[test]

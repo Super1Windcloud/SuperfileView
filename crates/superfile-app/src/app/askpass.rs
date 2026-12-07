@@ -14,16 +14,41 @@ use std::{cell::RefCell, rc::Rc};
 struct Prompt {
     question: String,
     confirmation: bool,
+    focus: FocusHandle,
     input: Entity<InputState>,
     answer: Rc<RefCell<Option<String>>>,
 }
 impl Prompt {
-    fn confirm(&mut self, cx: &mut Context<Self>) {
+    fn new(
+        question: String,
+        confirmation: bool,
+        answer: Rc<RefCell<Option<String>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        let input = cx.new(|cx| InputState::new(window, cx).masked(!confirmation));
+        if confirmation {
+            window.focus(&focus, cx);
+        } else {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        Self {
+            question,
+            confirmation,
+            focus,
+            input,
+            answer,
+        }
+    }
+
+    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         *self.answer.borrow_mut() = Some(if self.confirmation {
             "yes".into()
         } else {
             self.input.read(cx).value().to_string()
         });
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 }
@@ -33,6 +58,14 @@ impl Render for Prompt {
         let confirmed = self.answer.borrow().is_some();
         v_flex()
             .size_full()
+            .track_focus(&self.focus)
+            .capture_key_down(|event, window, cx| {
+                if event.keystroke.key == "escape" && event.keystroke.modifiers == Modifiers::none()
+                {
+                    cx.stop_propagation();
+                    window.remove_window();
+                }
+            })
             .child(TitleBar::new().child("Superfile · SSH"))
             .child(
                 v_flex()
@@ -66,11 +99,9 @@ impl Render for Prompt {
                     .children(
                         (!self.confirmation).then(|| Input::new(&self.input).disabled(confirmed)),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(tr("Select Connect, then click × to send the SSH response.")),
-                    )
+                    .child(div().text_sm().child(tr(
+                        "Select Connect, then press Esc or click × to send the SSH response.",
+                    )))
                     .child(
                         h_flex()
                             .justify_end()
@@ -89,7 +120,9 @@ impl Render for Prompt {
                                     .primary()
                                     .label(tr("Connect"))
                                     .disabled(confirmed)
-                                    .on_click(cx.listener(|v, _, _, cx| v.confirm(cx))),
+                                    .on_click(
+                                        cx.listener(|v, _, window, cx| v.confirm(window, cx)),
+                                    ),
                             ),
                     ),
             )
@@ -116,16 +149,7 @@ pub(super) fn run() -> anyhow::Result<()> {
                 ..TitleBar::window_options()
             };
             if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
-                    let input = cx.new(|cx| InputState::new(window, cx).masked(!confirmation));
-                    input.update(cx, |input, cx| input.focus(window, cx));
-                    Prompt {
-                        question,
-                        confirmation,
-                        input,
-                        answer: selected,
-                    }
-                })
+                cx.new(|cx| Prompt::new(question, confirmation, selected, window, cx))
             }) {
                 eprintln!("Cannot open SSH authentication: {error:#}");
                 cx.quit();
@@ -146,39 +170,47 @@ pub(super) fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::Prompt;
-    use gpui_kit::{
-        AppContext, TestAppContext, WindowOptions, component::input::InputState,
-        test::TestWindowExt,
-    };
+    use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
     use std::{cell::RefCell, rc::Rc};
 
     #[gpui_kit::test]
-    fn ssh_answer_can_be_revoked_before_clicking_close(cx: &mut TestAppContext) {
+    fn ssh_answer_can_be_revoked_before_closing_with_escape(cx: &mut TestAppContext) {
         let answer = Rc::new(RefCell::new(None));
         let (window, _) = cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Prompt {
-                    question: "Trust host?".into(),
-                    confirmation: true,
-                    input: cx.new(|cx| InputState::new(window, cx)),
-                    answer: answer.clone(),
-                })
+                cx.new(|cx| Prompt::new("Trust host?".into(), true, answer.clone(), window, cx))
             })
             .unwrap()
         });
         cx.update_window(window, |_, window, cx| {
-            window.press("escape", cx);
             window.press("enter", cx);
             assert!(answer.borrow().is_none());
             window.click("confirm", cx);
             assert_eq!(answer.borrow().as_deref(), Some("yes"));
             window.click("cancel", cx);
             assert!(answer.borrow().is_none());
-            window.click("ssh-auth-close", cx);
+            window.press("escape", cx);
         })
         .unwrap();
         cx.run_until_parked();
         assert!(!cx.update(|cx| cx.windows().contains(&window)));
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_the_ssh_password_prompt_with_input_focused(cx: &mut TestAppContext) {
+        let answer = Rc::new(RefCell::new(None));
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Prompt::new("Password:".into(), false, answer.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| cx.windows().contains(&handle)));
+        assert!(answer.borrow().is_none());
     }
 }

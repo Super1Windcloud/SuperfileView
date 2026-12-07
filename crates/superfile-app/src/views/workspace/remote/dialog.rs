@@ -763,12 +763,14 @@ impl Render for RemoteDialog {
         };
         let offset = self.drag.read(cx).offset(window.viewport_size());
         let drag = self.drag.clone();
+        let dialog = cx.entity().downgrade();
         gpui_kit::base::Dialog::new(cx)
             .focus_handle(self.modal_focus.clone())
-            .close_on_escape(false)
             .close_on_backdrop_press(false)
             .on_ok(|_, _, _| false)
-            .on_cancel(|_, _, _| false)
+            .request_close(move |_, window, cx| {
+                let _ = dialog.update(cx, |view, cx| view.close(window, cx));
+            })
             .backdrop(div().size_full().bg(cx.theme().overlay))
             .popup(
                 v_flex()

@@ -506,9 +506,14 @@ impl Render for Workspace {
                 )
             })
             .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && (view.preview_origin.is_some()
-                        || view.active_reader().is_some_and(|r| r.document.temporary))
+                if event.keystroke.key != "escape"
+                    || view.remote_dialog.is_some()
+                    || window.has_active_dialog(cx)
+                {
+                    return;
+                }
+                if view.preview_origin.is_some()
+                    || view.active_reader().is_some_and(|r| r.document.temporary)
                 {
                     view.preview_task = None;
                     let origin = view.preview_origin.take();
@@ -529,7 +534,7 @@ impl Render for Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                if view.file_fullscreen && event.keystroke.key == "escape" {
+                if view.file_fullscreen {
                     view.set_file_fullscreen(false, window);
                     view.sidebar_window_width = 0.;
                     cx.stop_propagation();

@@ -39,8 +39,9 @@ impl Shortcuts {
         window.focus(&focus, cx);
         let handle = window.window_handle();
         let view = cx.entity().downgrade();
+        let recording_focus = focus.clone();
         let intercept = cx.intercept_keystrokes(move |event, window, cx| {
-            if handle == window.window_handle() {
+            if handle == window.window_handle() && recording_focus.contains_focused(window, cx) {
                 let _ = view.update(cx, |view, cx| view.capture(&event.keystroke, cx));
             }
         });
@@ -269,7 +270,9 @@ mod tests {
     use crate::app::actions::{NewFile, OpenFile};
     use gpui_kit::{
         Action, AppContext, AsKeystroke, Empty, KeyBinding, SharedString, TestAppContext,
-        WindowOptions, component::input::Undo, test::TestWindowExt,
+        WindowOptions,
+        component::{WindowExt, input::Undo},
+        test::TestWindowExt,
     };
     use std::{cell::Cell, rc::Rc};
 
@@ -305,6 +308,10 @@ mod tests {
             window.press("secondary-o", cx);
             assert!(view.read(cx).error.is_some());
             assert_eq!(opened.get(), 0);
+            crate::views::dialog_drag::open(window, cx, |dialog, _, _, _| dialog.title("Dialog"));
+            window.press("escape", cx);
+            assert!(!window.has_active_dialog(cx));
+            assert!(view.read(cx).recording.is_some());
             window.press("escape", cx);
             assert!(view.read(cx).recording.is_none());
             assert!(cx.global::<Bindings>().overrides.is_empty());

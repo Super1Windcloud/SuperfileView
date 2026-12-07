@@ -76,7 +76,7 @@ fn show<T: Clone + Into<PromptButton>>(
             body = body.child(h_flex().gap_2().flex_wrap().children(buttons));
             if before_closing {
                 body = body.child(div().text_sm().text_color(cx.theme().muted_foreground).child(tr(
-                    "Choose an action, then click × to continue. Closing without a selection cancels.",
+                    "Choose an action, then press Esc or click × to continue. Closing without a selection cancels.",
                 )));
             }
         }
