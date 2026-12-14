@@ -237,7 +237,7 @@ impl Render for Workspace {
                             move |_, hitbox, window, _| {
                                 let view = zoom_view.clone();
                                 window.on_mouse_event(
-                                    move |event: &ScrollWheelEvent, phase, window, cx| {
+                                    move |event: &ScrollEvent, phase, window, cx| {
                                         if document_page
                                             && phase == DispatchPhase::Capture
                                             && hitbox.should_handle_scroll(window)
@@ -263,7 +263,7 @@ impl Render for Workspace {
                             move |bounds, _, window, _| {
                                 let view = gesture_view.clone();
                                 window.on_mouse_event(
-                                    move |event: &ScrollWheelEvent, phase, window, cx| {
+                                    move |event: &ScrollEvent, phase, window, cx| {
                                         if document_page
                                             && phase == DispatchPhase::Capture
                                             && bounds.contains(&event.position)

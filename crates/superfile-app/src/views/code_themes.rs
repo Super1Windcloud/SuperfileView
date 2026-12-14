@@ -587,7 +587,7 @@ impl Render for CodeThemePanel {
 #[cfg(test)]
 mod tests {
     use super::{Appearance, CodeThemePanel, Color, SAMPLE, code_theme};
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions, rgb, test::TestWindowExt};
+    use gpui_kit::{AppContext, TestAppContext, rgb, test::TestWindowExt};
 
     #[gpui_kit::test]
     fn theme_picker_changes_preview_and_color_reset_restores_preset(cx: &mut TestAppContext) {
@@ -595,11 +595,8 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let (handle, panel) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| CodeThemePanel::new(window, cx))
-            })
-            .unwrap()
+        let (handle, panel) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| CodeThemePanel::new(window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             assert_eq!(panel.read(cx).selected.as_deref(), Some("xcode-light"));

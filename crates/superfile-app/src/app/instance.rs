@@ -68,7 +68,10 @@ pub(super) fn activate(cx: &mut App) {
     if let Some(window) = cx.active_window().or_else(|| cx.windows().last().copied()) {
         cx.activate(true);
         let _ = window.update(cx, |_, window, _| window.activate_window());
-    } else if !super::updates::busy(cx) && !super::workspace_sessions::restore_windows(cx) {
+    } else if !cx.has_global::<super::OpeningWindow>()
+        && !super::updates::busy(cx)
+        && !super::workspace_sessions::restore_windows(cx)
+    {
         super::open_workspace(None, cx);
     }
 }

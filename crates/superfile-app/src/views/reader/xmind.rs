@@ -333,7 +333,7 @@ impl Render for GraphReader {
                                 view.zoom_at(view.zoom * (1. + event.delta), anchor, cx);
                                 cx.stop_propagation();
                             }))
-                            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|view, event: &MouseDownEvent, _, _| {

@@ -73,10 +73,7 @@ pub(crate) fn open_in_new_window(path: PathBuf, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{
-        AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
-        test::TestWindowExt,
-    };
+    use gpui_kit::{AppContext, TestAppContext, px, size, test::TestWindowExt};
 
     #[gpui_kit::test]
     fn recent_file_and_folder_rows_open_in_the_same_workspace(cx: &mut TestAppContext) {
@@ -98,26 +95,14 @@ mod tests {
                 directories: vec![folder.clone()],
             }));
         });
-        let (handle, host) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(1100.), px(900.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let host = cx.new(WorkspaceWindow::new);
-                    host.update(cx, |host, cx| {
-                        host.append(None, None, window, cx);
-                    });
-                    host
-                },
-            )
-            .unwrap()
-        });
+        let (handle, host) =
+            crate::test_support::window(cx, Some(size(px(1100.), px(900.))), |window, cx| {
+                let host = cx.new(WorkspaceWindow::new);
+                host.update(cx, |host, cx| {
+                    host.append(None, None, window, cx);
+                });
+                host
+            });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let row = window.find(("recent-files", 0_usize)).bounds();

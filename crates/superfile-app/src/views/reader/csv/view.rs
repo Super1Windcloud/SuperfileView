@@ -214,7 +214,7 @@ impl Render for TableView {
                     let horizontal = horizontal.clone();
                     let vertical = vertical.clone();
                     let view = view.clone();
-                    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture
                             || !hitbox.should_handle_scroll(window)
                             || !horizontal.bounds().contains(&event.position) {
@@ -405,7 +405,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn table_view_renders_cell_image_thumbnails(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{AppContext, WindowOptions, test::TestWindowExt};
+        use gpui_kit::{AppContext, test::TestWindowExt};
         use std::collections::HashMap;
         use superfile_core::resources::{ResourcePool, TextRowsBuilder};
 
@@ -423,23 +423,20 @@ mod tests {
         let mut image_urls = HashMap::new();
         image_urls.insert(data_uri.to_owned(), image_url);
 
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| {
-                    let host = ReaderHost {
-                        translate: str::to_owned,
-                        action: |_, _, _| {},
-                        base_font_size: |_| gpui_kit::px(16.),
-                        font_size: |size, _| size,
-                        resources: pool.clone(),
-                    };
-                    let mut view = TableView::new(host, 10, 64, |_, _, _, _| {});
-                    view.begin("CSV", 0, 0, false);
-                    view.publish(page, image_urls);
-                    view
-                })
+        let (handle, view) = crate::test_support::window(cx, None, |_, cx| {
+            cx.new(|_| {
+                let host = ReaderHost {
+                    translate: str::to_owned,
+                    action: |_, _, _| {},
+                    base_font_size: |_| gpui_kit::px(16.),
+                    font_size: |size, _| size,
+                    resources: pool.clone(),
+                };
+                let mut view = TableView::new(host, 10, 64, |_, _, _, _| {});
+                view.begin("CSV", 0, 0, false);
+                view.publish(page, image_urls);
+                view
             })
-            .unwrap()
         });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);

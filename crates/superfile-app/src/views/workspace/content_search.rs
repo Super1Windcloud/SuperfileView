@@ -559,7 +559,7 @@ impl Render for ContentSearch {
 #[cfg(test)]
 mod tests {
     use super::{Workspace, workspace_search};
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext, TestAppContext};
     #[gpui_kit::test]
     fn workspace_search_selects_the_second_match_on_the_same_line(cx: &mut TestAppContext) {
         use gpui_kit::test::TestWindowExt;
@@ -567,13 +567,12 @@ mod tests {
         let root = directory.path().canonicalize().unwrap();
         let path = root.join("records.txt");
         std::fs::write(&path, "中 first first end\n").unwrap();
-        let (handle, workspace) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
-                cx.new(|cx| Workspace::new(Some(path.clone()), w, cx))
-            })
-            .unwrap()
+        });
+        let (handle, workspace) = crate::test_support::window(cx, None, |w, cx| {
+            cx.new(|cx| Workspace::new(Some(path.clone()), w, cx))
         });
         cx.run_until_parked();
         cx.update_window(handle, |_, w, cx| {
@@ -624,12 +623,8 @@ mod tests {
                 cx,
             );
         });
-        let (handle, workspace) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
-                cx.new(|cx| Workspace::new(None, w, cx))
-            })
-            .unwrap()
-        });
+        let (handle, workspace) =
+            crate::test_support::window(cx, None, |w, cx| cx.new(|cx| Workspace::new(None, w, cx)));
         cx.update_window(handle, |_, w, cx| {
             workspace.update(cx, |v, cx| {
                 v.roots.push(dir.path().to_owned());

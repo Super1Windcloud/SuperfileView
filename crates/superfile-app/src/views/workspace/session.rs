@@ -287,7 +287,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::Workspace;
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext, TestAppContext};
     use superfile_core::session::{SessionTab, WorkspaceSession};
 
     #[gpui_kit::test]
@@ -310,11 +310,8 @@ mod tests {
         }
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::app::remote::init(Default::default(), cx));
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(None, window, cx))
-            })
-            .unwrap()
+        let (window, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(None, window, cx))
         });
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |view, cx| {

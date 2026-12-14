@@ -7,12 +7,6 @@ pub(super) struct FileBoundary {
     pub path: PathBuf,
     pub content: AnyElement,
 }
-impl IntoElement for FileBoundary {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for FileBoundary {
     type RequestLayoutState = ();
     type PrepaintState = ();

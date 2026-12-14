@@ -145,8 +145,6 @@ fn restore_groups(windows: BTreeMap<String, Vec<WorkspaceSession>>, cx: &mut App
     if windows.is_empty() {
         return false;
     }
-    let was_restoring = cx.global::<SavedWorkspaces>().restoring;
-    cx.global_mut::<SavedWorkspaces>().restoring = true;
     let mut merged = Vec::new();
     for (group, mut sessions) in windows {
         if sessions.is_empty() {
@@ -185,28 +183,23 @@ fn restore_groups(windows: BTreeMap<String, Vec<WorkspaceSession>>, cx: &mut App
                 .is_some_and(|host| host.read(cx).group == canonical)
         });
     if !already_open {
-        for session in merged.clone() {
-            super::open_restored_workspace_with_session(session, cx);
-        }
-        for (view, handle) in super::OpenWorkspaces::windows(cx) {
-            let host = view
-                .upgrade()
-                .and_then(|view| view.read(cx).workspace_window.as_ref()?.upgrade());
-            if let Some(host) = host
-                && host.read(cx).group == canonical
-            {
-                let _ = handle.update(cx, |_, window, cx| {
-                    host.update(cx, |host, cx| host.restore_selection(active, window, cx));
-                });
-                break;
-            }
-        }
+        let sessions = merged.clone();
+        super::with_workspace_host(cx, move |host, window, cx| {
+            let was_restoring = cx.global::<SavedWorkspaces>().restoring;
+            cx.global_mut::<SavedWorkspaces>().restoring = true;
+            host.update(cx, |host, cx| {
+                for session in sessions {
+                    host.append(None, Some(session), window, cx);
+                }
+                host.restore_selection(active, window, cx);
+            });
+            cx.global_mut::<SavedWorkspaces>().restoring = was_restoring;
+        });
     }
     let saved = cx.global_mut::<SavedWorkspaces>();
     let windows = BTreeMap::from([(canonical, merged)]);
     let compacted = saved.windows != windows;
     saved.windows = windows;
-    saved.restoring = was_restoring;
     if compacted && !already_open {
         persist_windows(cx);
     }
@@ -357,6 +350,9 @@ mod tests {
                 restoring: true,
             });
             assert!(restore_windows(cx));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
             // Keep this fixture from persisting application state as background loads finish.
             cx.remove_global::<SavedWorkspaces>();
         });
@@ -433,7 +429,7 @@ mod tests {
             window_active: true,
             ..Default::default()
         };
-        let view = cx.update(|cx| {
+        cx.update(|cx| {
             cx.set_global(super::super::OpenWorkspaces::default());
             cx.set_global(SavedWorkspaces {
                 sessions: BTreeMap::new(),
@@ -446,6 +442,9 @@ mod tests {
                 restoring: true,
             });
             assert!(restore_windows(cx));
+        });
+        cx.run_until_parked();
+        let view = cx.update(|cx| {
             assert_eq!(cx.windows().len(), 1);
             assert_eq!(
                 cx.global::<SavedWorkspaces>()

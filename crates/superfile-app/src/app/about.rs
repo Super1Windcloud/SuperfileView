@@ -21,6 +21,7 @@ mod tests {
             });
             super::super::show_about(cx);
         });
+        cx.run_until_parked();
         let first = cx.update(|cx| {
             assert_eq!(cx.windows().len(), 1);
             cx.windows()[0]
@@ -79,6 +80,7 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         cx.update(super::super::show_about);
+        cx.run_until_parked();
         cx.update(|cx| {
             assert_eq!(cx.windows().len(), 1);
             assert_ne!(cx.windows()[0], first);

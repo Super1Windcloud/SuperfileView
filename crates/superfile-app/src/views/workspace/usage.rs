@@ -169,7 +169,7 @@ pub(super) struct ScrollUsage {
 impl Workspace {
     pub(super) fn record_scroll(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

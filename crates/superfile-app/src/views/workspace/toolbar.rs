@@ -314,8 +314,8 @@ mod tests {
     };
     use crate::views::reader::Reader;
     use gpui_kit::{
-        AnyWindowHandle, AppContext, Bounds, Entity, Focusable, KeyBinding, Point, TestAppContext,
-        WindowBounds, WindowOptions, px, size, test::TestWindowExt,
+        AnyWindowHandle, AppContext, Entity, Focusable, KeyBinding, TestAppContext, px, size,
+        test::TestWindowExt,
     };
     use superfile_core::{Document, DocumentKind, ReaderMode};
     use superfile_services::locale::tr;
@@ -329,51 +329,36 @@ mod tests {
             ));
             cx.set_global(crate::app::LanguagePreference("system".into()));
             cx.bind_keys([
-                KeyBinding::new("secondary-shift-v", TogglePreview, None),
+                crate::app::shortcuts::binding(cx, "secondary-shift-v", TogglePreview, None),
                 KeyBinding::new("alt-z", ToggleWordWrap, None),
             ]);
         });
-        cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(800.), px(480.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        let mut workspace = Workspace::new(None, window, cx);
-                        workspace.file_statistics = cx.new(|_| {
-                            crate::views::reader::statistics::FileStatistics::new(
-                                superfile_services::work::scheduler::Scheduler::from_policy(),
-                            )
-                        });
-                        for (name, text) in
-                            [("menu.json", "{\"saved\":true}"), ("menu.txt", "Text")]
-                        {
-                            let path = std::env::temp_dir().join(name);
-                            let reader = Reader::new(
-                                Document {
-                                    format: Default::default(),
-                                    kind: DocumentKind::from_path(&path),
-                                    path,
-                                    text: text.into(),
-                                },
-                                window,
-                                cx,
-                            );
-                            workspace.tabs.push(Tab::document(reader));
-                        }
-                        workspace.empty_home = false;
-                        workspace.active = Some(0);
-                        workspace
-                    })
-                },
-            )
-            .unwrap()
+        crate::test_support::window(cx, Some(size(px(800.), px(480.))), |window, cx| {
+            cx.new(|cx| {
+                let mut workspace = Workspace::new(None, window, cx);
+                workspace.file_statistics = cx.new(|_| {
+                    crate::views::reader::statistics::FileStatistics::new(
+                        superfile_services::work::scheduler::Scheduler::from_policy(),
+                    )
+                });
+                for (name, text) in [("menu.json", "{\"saved\":true}"), ("menu.txt", "Text")] {
+                    let path = std::env::temp_dir().join(name);
+                    let reader = Reader::new(
+                        Document {
+                            format: Default::default(),
+                            kind: DocumentKind::from_path(&path),
+                            path,
+                            text: text.into(),
+                        },
+                        window,
+                        cx,
+                    );
+                    workspace.tabs.push(Tab::document(reader));
+                }
+                workspace.empty_home = false;
+                workspace.active = Some(0);
+                workspace
+            })
         })
     }
 

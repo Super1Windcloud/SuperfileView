@@ -1,5 +1,5 @@
 use super::actions::{DecreaseTextSize, IncreaseTextSize, ResetTextSize};
-use gpui_kit::{App, Global, KeyBinding, Pixels, Task, px};
+use gpui_kit::{App, Global, Pixels, Task, px};
 use superfile_services::preferences::{
     MAX_READER_FONT_SIZE, MIN_READER_FONT_SIZE, clamp_reader_font_offset, save_reader_font_offset,
 };
@@ -25,11 +25,11 @@ fn install(offset: i16, save: fn(i16) -> anyhow::Result<()>, cx: &mut App) {
     cx.on_action(|_: &DecreaseTextSize, cx| adjust(-1, cx));
     cx.on_action(|_: &ResetTextSize, cx| set_offset(0, cx));
     cx.bind_keys([
-        KeyBinding::new("secondary-=", IncreaseTextSize, None),
-        KeyBinding::new("secondary-shift-=", IncreaseTextSize, None),
-        KeyBinding::new("secondary-+", IncreaseTextSize, None),
-        KeyBinding::new("secondary--", DecreaseTextSize, None),
-        KeyBinding::new("secondary-0", ResetTextSize, None),
+        super::shortcuts::binding(cx, "secondary-=", IncreaseTextSize, None),
+        super::shortcuts::binding(cx, "secondary-shift-=", IncreaseTextSize, None),
+        super::shortcuts::binding(cx, "secondary-+", IncreaseTextSize, None),
+        super::shortcuts::binding(cx, "secondary--", DecreaseTextSize, None),
+        super::shortcuts::binding(cx, "secondary-0", ResetTextSize, None),
     ]);
 }
 

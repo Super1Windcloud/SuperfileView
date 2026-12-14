@@ -402,10 +402,7 @@ impl super::surface::ReaderSurface for SurfaceEntity<FullSourceReader> {
 #[cfg(test)]
 mod tests {
     use super::FullSourceReader;
-    use gpui_kit::{
-        AppContext, Bounds, TestAppContext, WindowBounds, WindowOptions, point, px, size,
-        test::TestWindowExt,
-    };
+    use gpui_kit::{AppContext, TestAppContext, point, px, size, test::TestWindowExt};
     use superfile_services::documents::{Content, read_content};
 
     #[gpui_kit::test]
@@ -417,21 +414,13 @@ mod tests {
         let Content::FullSource(source) = read_content(&path).unwrap() else {
             panic!("long JSON should use the read-only source view");
         };
-        let (handle, reader) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(640.), px(360.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| FullSourceReader::new(source)),
-            )
-            .unwrap()
         });
+        let (handle, reader) =
+            crate::test_support::window(cx, Some(size(px(640.), px(360.))), |_, cx| {
+                cx.new(|_| FullSourceReader::new(source))
+            });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("edit-current-text-page").is_none());

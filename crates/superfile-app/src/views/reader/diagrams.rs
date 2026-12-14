@@ -737,12 +737,6 @@ struct PinnedPreview {
     content: AnyElement,
     _resource: Option<PreviewResource>,
 }
-impl IntoElement for PinnedPreview {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for PinnedPreview {
     type RequestLayoutState = ();
     type PrepaintState = ();

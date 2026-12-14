@@ -599,7 +599,7 @@ mod tests {
         WINDOWS_CONFIRMATION, open_with_loader, show,
     };
     use gpui_kit::{
-        AppContext, TestAppContext, WindowOptions,
+        AppContext, TestAppContext,
         component::{WindowExt, input::InputEvent},
         test::TestWindowExt,
     };
@@ -667,13 +667,7 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
         });
-        let handle = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| gpui_kit::Empty)
-            })
-            .unwrap()
-            .0
-        });
+        let handle = crate::test_support::window(cx, None, |_, cx| cx.new(|_| gpui_kit::Empty)).0;
         let view = cx
             .update_window(handle, |_, window, cx| show(window, cx, fixture).unwrap())
             .unwrap();
@@ -755,13 +749,7 @@ mod tests {
             // of how far the entrance animation moves between pointer events.
             cx.set_reduce_motion(true);
         });
-        let handle = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| gpui_kit::Empty)
-            })
-            .unwrap()
-            .0
-        });
+        let handle = crate::test_support::window(cx, None, |_, cx| cx.new(|_| gpui_kit::Empty)).0;
         let view = cx
             .update_window(handle, |_, window, cx| show(window, cx, fixture).unwrap())
             .unwrap();
@@ -921,13 +909,7 @@ mod tests {
             })
         }
         cx.update(gpui_kit::init);
-        let handle = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| gpui_kit::Empty)
-            })
-            .unwrap()
-            .0
-        });
+        let handle = crate::test_support::window(cx, None, |_, cx| cx.new(|_| gpui_kit::Empty)).0;
         let view = cx
             .update_window(handle, |_, window, cx| show(window, cx, fixture).unwrap())
             .unwrap();
@@ -985,13 +967,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         cx.update(gpui_kit::init);
-        let handle = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| gpui_kit::Empty)
-            })
-            .unwrap()
-            .0
-        });
+        let handle = crate::test_support::window(cx, None, |_, cx| cx.new(|_| gpui_kit::Empty)).0;
         cx.update(|cx| {
             cx.on_action(|_: &crate::app::actions::DefaultApplications, cx| {
                 open_with_loader(cx, fixture)

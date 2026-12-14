@@ -17,7 +17,7 @@ license = "MIT"
 [workspace.dependencies]
 superfile-core = { path = "crates/superfile-core" }
 superfile-services = { path = "crates/superfile-services" }
-gpui-kit = { version = "=0.7.1", features = [
+gpui-kit = { version = "=1.0.0", features = [
     "tree-sitter-rust",
     "tree-sitter-javascript",
     "tree-sitter-typescript",

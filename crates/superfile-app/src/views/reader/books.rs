@@ -534,7 +534,7 @@ impl crate::views::reader::contract::ReaderPersistence for BookSurface {
 mod tests {
     use super::{BookReader, BookSurface, ReadingState, Scheduler, StateStore};
     use crate::views::reader::contract::ReaderPersistence;
-    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
+    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
     use std::collections::HashMap;
     use std::sync::{
         Arc, Mutex,
@@ -594,19 +594,10 @@ mod tests {
     ) -> (AnyWindowHandle, Entity<BookReader>) {
         let book = superfile_services::books::read(path).unwrap();
         cx.update(gpui_kit::init);
-        cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    BookReader::with_dependencies(
-                        book,
-                        Scheduler::from_policy(),
-                        storage,
-                        window,
-                        cx,
-                    )
-                })
+        crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| {
+                BookReader::with_dependencies(book, Scheduler::from_policy(), storage, window, cx)
             })
-            .unwrap()
         })
     }
     fn settle(cx: &mut TestAppContext, reader: &Entity<BookReader>) {
@@ -720,12 +711,9 @@ mod tests {
             });
         });
         settle(cx, &reader);
-        let (destination, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                reader.update(cx, |reader, cx| reader.bind_window(window, cx));
-                reader.clone()
-            })
-            .unwrap()
+        let (destination, _) = crate::test_support::window(cx, None, |window, cx| {
+            reader.update(cx, |reader, cx| reader.bind_window(window, cx));
+            reader.clone()
         });
         cx.update_window(old, |_, window, _| window.remove_window())
             .unwrap();

@@ -41,7 +41,7 @@ pub(crate) mod workspace_sessions;
 use anyhow::Result;
 use gpui_kit::*;
 
-use crate::views::workspace::Workspace;
+use crate::views::{workspace::Workspace, workspace_window::WorkspaceWindow};
 use actions::{
     About, AddFolder, CheckForUpdates, CloseWindow, CloseWorkspace, DefaultApplications,
     InstallCli, KeyboardShortcuts, LanguageChinese, LanguageEnglish, LanguageSystem, NavigateBack,
@@ -323,13 +323,19 @@ pub(crate) fn open_workspace_tab(
         .iter()
         .any(|(view, _)| view.upgrade().is_some())
     {
-        if cx.has_global::<workspace_sessions::SavedWorkspaces>() {
+        if !cx.has_global::<OpeningWindow>() {
             open_workspace(None, cx);
-        } else if let Err(error) = open_detached_window(cx) {
-            log::error!("Cannot open Superfile window: {error:#}");
-            return;
         }
+        after_window_open(cx, move |cx| show_workspace_tab(cx, open));
+        return;
     }
+    show_workspace_tab(cx, open);
+}
+
+fn show_workspace_tab(
+    cx: &mut App,
+    open: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+) {
     let active = cx.active_window();
     let target = cx
         .global::<OpenWorkspaces>()
@@ -703,7 +709,12 @@ pub fn run() -> Result<()> {
             KeyBinding::new("pageup", actions::BookPreviousPage, Some("Ebook")),
             KeyBinding::new("right", actions::BookNextChapter, Some("Ebook")),
             KeyBinding::new("left", actions::BookPreviousChapter, Some("Ebook")),
-            KeyBinding::new("secondary-shift-t", actions::BookContents, Some("Ebook")),
+            shortcuts::binding(
+                cx,
+                "secondary-shift-t",
+                actions::BookContents,
+                Some("Ebook"),
+            ),
         ]);
         cx.on_action(|_: &Quit, cx| request_quit(cx));
         cx.on_action(|_: &NewWindow, cx| {
@@ -724,39 +735,39 @@ pub fn run() -> Result<()> {
         cx.on_action(|_: &InstallCli, cx| install_cli(cx));
         cx.on_action(|_: &CheckForUpdates, cx| updates::open(cx));
         cx.bind_keys([
-            KeyBinding::new("secondary-q", Quit, None),
-            KeyBinding::new("secondary-,", OpenSettings, None),
-            KeyBinding::new("secondary-shift-n", NewWindow, None),
-            KeyBinding::new("secondary-n", NewFile, None),
-            KeyBinding::new("secondary-o", OpenFile, None),
-            KeyBinding::new("secondary-s", SaveFile, None),
-            KeyBinding::new("secondary-shift-s", actions::SaveFileAs, None),
-            KeyBinding::new("secondary-shift-o", OpenFolder, None),
-            KeyBinding::new("secondary-r", Refresh, None),
-            KeyBinding::new("secondary-w", CloseWindow, None),
-            KeyBinding::new("secondary-shift-w", CloseWorkspace, None),
-            KeyBinding::new("secondary-alt-o", AddFolder, None),
-            KeyBinding::new("secondary-p", SearchWorkspace, None),
-            KeyBinding::new("secondary-shift-f", actions::FindInFiles, None),
-            KeyBinding::new("secondary-f", gpui_kit::component::input::Search, None),
-            KeyBinding::new("secondary-g", crate::views::NextMatch, None),
-            KeyBinding::new("secondary-shift-g", crate::views::PreviousMatch, None),
+            shortcuts::binding(cx, "secondary-q", Quit, None),
+            shortcuts::binding(cx, "secondary-,", OpenSettings, None),
+            shortcuts::binding(cx, "secondary-shift-n", NewWindow, None),
+            shortcuts::binding(cx, "secondary-n", NewFile, None),
+            shortcuts::binding(cx, "secondary-o", OpenFile, None),
+            shortcuts::binding(cx, "secondary-s", SaveFile, None),
+            shortcuts::binding(cx, "secondary-shift-s", actions::SaveFileAs, None),
+            shortcuts::binding(cx, "secondary-shift-o", OpenFolder, None),
+            shortcuts::binding(cx, "secondary-r", Refresh, None),
+            shortcuts::binding(cx, "secondary-w", CloseWindow, None),
+            shortcuts::binding(cx, "secondary-shift-w", CloseWorkspace, None),
+            shortcuts::binding(cx, "secondary-alt-o", AddFolder, None),
+            shortcuts::binding(cx, "secondary-p", SearchWorkspace, None),
+            shortcuts::binding(cx, "secondary-shift-f", actions::FindInFiles, None),
+            shortcuts::binding(cx, "secondary-f", gpui_kit::component::input::Search, None),
+            shortcuts::binding(cx, "secondary-g", crate::views::NextMatch, None),
+            shortcuts::binding(cx, "secondary-shift-g", crate::views::PreviousMatch, None),
             KeyBinding::new("f3", crate::views::NextMatch, None),
             KeyBinding::new("shift-f3", crate::views::PreviousMatch, None),
-            KeyBinding::new("secondary-b", ToggleSidebar, None),
-            KeyBinding::new("secondary-shift-v", TogglePreview, None),
+            shortcuts::binding(cx, "secondary-b", ToggleSidebar, None),
+            shortcuts::binding(cx, "secondary-shift-v", TogglePreview, None),
             KeyBinding::new("alt-z", ToggleWordWrap, None),
-            KeyBinding::new("secondary-c", gpui_kit::component::input::Copy, None),
+            shortcuts::binding(cx, "secondary-c", gpui_kit::component::input::Copy, None),
             KeyBinding::new("ctrl-c", gpui_kit::component::input::Copy, None),
             KeyBinding::new("ctrl-x", gpui_kit::component::input::Cut, Some("Input")),
             KeyBinding::new("ctrl-v", gpui_kit::component::input::Paste, Some("Input")),
-            KeyBinding::new("secondary-shift-]", NextTab, None),
-            KeyBinding::new("secondary-shift-[", PreviousTab, None),
+            shortcuts::binding(cx, "secondary-shift-]", NextTab, None),
+            shortcuts::binding(cx, "secondary-shift-[", PreviousTab, None),
             KeyBinding::new("ctrl-tab", NextTab, None),
             KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
             KeyBinding::new("alt-left", NavigateBack, None),
             KeyBinding::new("alt-right", NavigateForward, None),
-            KeyBinding::new("secondary-alt-t", ToggleDarkMode, None),
+            shortcuts::binding(cx, "secondary-alt-t", ToggleDarkMode, None),
             KeyBinding::new("f1", KeyboardShortcuts, None),
         ]);
         shortcuts::install(shortcut_overrides, cx);
@@ -936,18 +947,11 @@ fn open_files_in_new_window(paths: Vec<std::path::PathBuf>, cx: &mut App) {
     if paths.is_empty() {
         return;
     }
-    match open_detached_window(cx) {
-        Ok((view, handle)) => {
-            let _ = handle.update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| {
-                    for path in paths {
-                        view.open_system_file(path, window, cx);
-                    }
-                });
-            });
+    with_local_workspace(cx, move |view, window, cx| {
+        for path in paths {
+            view.open_system_file(path, window, cx);
         }
-        Err(error) => log::error!("Cannot open Superfile window for CLI files: {error:#}"),
-    }
+    });
 }
 
 fn url_file_path(url: &url::Url) -> Option<std::path::PathBuf> {
@@ -977,24 +981,23 @@ fn open_cli_url(url: &url::Url, cx: &mut App) -> bool {
         let (folders, files): (Vec<_>, Vec<_>) = file_paths
             .into_iter()
             .partition(|path| path.is_dir() && !superfile_services::preview::is_iwork(path));
-        let target = if request.new_window {
-            open_detached_window(cx).ok()
-        } else {
-            active_visible_workspace(cx)
-                .filter(|(view, _)| !view.read(cx).is_remote_workspace())
-                .or_else(|| open_detached_window(cx).ok())
+        let add = move |view: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            view.add_folder_paths(folders, window, cx);
+            for file in files {
+                view.open_system_file(file, window, cx);
+            }
         };
-        if let Some((view, handle)) = target {
+        if !request.new_window
+            && let Some((view, handle)) = active_visible_workspace(cx)
+            && !view.read(cx).is_remote_workspace()
+        {
             let _ = handle.update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| {
-                    view.add_folder_paths(folders, window, cx);
-                    for file in files {
-                        view.open_system_file(file, window, cx);
-                    }
-                });
+                view.update(cx, |view, cx| add(view, window, cx));
                 window.activate_window();
             });
             cx.activate(true);
+        } else {
+            with_local_workspace(cx, add);
         }
     } else if request.new_window {
         if file_paths.is_empty() && other_urls.is_empty() {
@@ -1022,45 +1025,32 @@ fn open_system_files(urls: Vec<String>, cx: &mut App) {
         return;
     }
     for value in urls {
-        if let Ok(url) = url::Url::parse(&value)
-            && remote_open::receive(&url, cx)
-        {
-            continue;
-        }
-        if let Ok(url) = url::Url::parse(&value)
-            && open_cli_url(&url, cx)
-        {
-            continue;
-        }
-        if let Ok(url) = url::Url::parse(&value)
-            && system_open::receive(&url, cx)
-        {
-            continue;
-        }
-        if let Ok(url) = url::Url::parse(&value)
-            && let Some(path) = url_file_path(&url)
-        {
-            if path.is_dir() && !superfile_services::preview::is_iwork(&path) {
-                open_folder_workspace(path.clone(), recent_workspace_for(&path, cx), cx);
-                continue;
+        // Resolve the destination after earlier requests have registered their tabs.
+        after_window_open(cx, move |cx| {
+            let Ok(url) = url::Url::parse(&value) else {
+                return;
+            };
+            if remote_open::receive(&url, cx)
+                || open_cli_url(&url, cx)
+                || system_open::receive(&url, cx)
+            {
+                return;
             }
-            if reveal_open_file(&path, None, true, cx) {
-                continue;
+            if let Some(path) = url_file_path(&url) {
+                if path.is_dir() && !superfile_services::preview::is_iwork(&path) {
+                    open_folder_workspace(path.clone(), recent_workspace_for(&path, cx), cx);
+                } else if !reveal_open_file(&path, None, true, cx) {
+                    open_file_in_active_workspace(path, cx);
+                }
             }
-            open_file_in_active_workspace(path, cx);
-        }
+        });
     }
 }
 
 fn open_external_workspace(path: std::path::PathBuf, cx: &mut App) {
-    let result = open_detached_window(cx).and_then(|(view, handle)| {
-        handle.update(cx, |_, window, cx| {
-            view.update(cx, |view, cx| view.open_system_file(path, window, cx));
-        })
+    with_local_workspace(cx, move |view, window, cx| {
+        view.open_system_file(path, window, cx);
     });
-    if let Err(error) = result {
-        log::error!("Cannot open Superfile window for an external file: {error:#}");
-    }
 }
 
 fn open_folder_workspace(
@@ -1141,22 +1131,29 @@ fn open_workspace_with_session(
     session: Option<superfile_core::session::WorkspaceSession>,
     cx: &mut App,
 ) {
-    open_workspace_session(path, session, cx);
+    with_workspace_host(cx, move |host, window, cx| {
+        let restore = session.is_none()
+            && path.is_none()
+            && host.read(cx).slots.is_empty()
+            && cx.has_global::<workspace_sessions::SavedWorkspaces>();
+        let workspace = host.update(cx, |host, cx| host.append(path, session, window, cx));
+        if restore {
+            workspace.update(cx, |view, cx| view.restore_workspace(window, cx));
+        }
+    });
 }
 
-fn open_restored_workspace_with_session(
-    session: superfile_core::session::WorkspaceSession,
+fn with_local_workspace(
     cx: &mut App,
+    open: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
 ) {
-    open_workspace_session(None, Some(session), cx);
+    with_workspace_host(cx, move |host, window, cx| {
+        let view = host.update(cx, |host, cx| host.append(None, None, window, cx));
+        view.update(cx, |view, cx| open(view, window, cx));
+    });
 }
 
-fn existing_workspace_host(
-    cx: &App,
-) -> Option<(
-    Entity<crate::views::workspace_window::WorkspaceWindow>,
-    AnyWindowHandle,
-)> {
+fn existing_workspace_host(cx: &App) -> Option<(Entity<WorkspaceWindow>, AnyWindowHandle)> {
     let active = cx.active_window();
     let mut fallback = None;
     for (view, handle) in OpenWorkspaces::windows(cx) {
@@ -1181,51 +1178,63 @@ fn existing_workspace_host(
     fallback
 }
 
-fn append_workspace(
-    path: Option<std::path::PathBuf>,
-    session: Option<superfile_core::session::WorkspaceSession>,
-    cx: &mut App,
-) -> Option<(Entity<Workspace>, AnyWindowHandle)> {
-    let (host, handle) = existing_workspace_host(cx)?;
-    let view = handle
-        .update(cx, |_, window, cx| {
-            let view = host.update(cx, |host, cx| host.append(path, session, window, cx));
-            window.activate_window();
-            view
-        })
-        .ok()?;
-    cx.activate(true);
-    Some((view, handle))
+// GPUI opens windows on a later turn. Serialize requests arriving before the
+// first window is registered so they share its workspace and retain their order.
+type WindowAction = Box<dyn FnOnce(&mut App)>;
+#[derive(Default)]
+struct OpeningWindow(Vec<WindowAction>);
+impl Global for OpeningWindow {}
+
+fn after_window_open(cx: &mut App, action: impl FnOnce(&mut App) + 'static) {
+    if cx.has_global::<OpeningWindow>() {
+        cx.global_mut::<OpeningWindow>().0.push(Box::new(action));
+    } else {
+        action(cx);
+    }
 }
 
-fn open_workspace_session(
-    path: Option<std::path::PathBuf>,
-    session: Option<superfile_core::session::WorkspaceSession>,
+fn with_workspace_host(
     cx: &mut App,
+    open: impl FnOnce(&Entity<WorkspaceWindow>, &mut Window, &mut App) + 'static,
 ) {
-    // The existing window hosts one local workspace for incoming files and roots.
-    if existing_workspace_host(cx).is_some() {
-        if append_workspace(path, session, cx).is_none() {
-            log::error!("Cannot reuse the Superfile window");
+    if cx.has_global::<OpeningWindow>() {
+        after_window_open(cx, move |cx| with_workspace_host(cx, open));
+        return;
+    }
+    if let Some((host, handle)) = existing_workspace_host(cx) {
+        if let Err(error) = handle.update(cx, |_, window, cx| {
+            open(&host, window, cx);
+            window.activate_window();
+        }) {
+            log::error!("Cannot reuse the Superfile window: {error:#}");
+        } else {
+            cx.activate(true);
         }
         return;
     }
-    let options = workspace_window_options(cx);
-    match gpui_kit::open_window(options, cx, |window, cx| {
-        let restore = session.is_none() && path.is_none() && OpenWorkspaces::windows(cx).is_empty();
-        let host = cx.new(crate::views::workspace_window::WorkspaceWindow::new);
-        let workspace = host.update(cx, |host, cx| host.append(path, session, window, cx));
-        if restore {
-            workspace.update(cx, |view, cx| view.restore_workspace(window, cx));
-        }
+
+    cx.set_global(OpeningWindow::default());
+    let created = gpui_kit::open_window(workspace_window_options(cx), cx, move |window, cx| {
+        let host = cx.new(WorkspaceWindow::new);
+        open(&host, window, cx);
         host
-    }) {
-        Ok(_) => {
+    });
+    cx.spawn(async move |cx| {
+        let result = created.await;
+        cx.update(|cx| {
+            let pending = cx.remove_global::<OpeningWindow>();
+            if let Err(error) = result {
+                log::error!("Cannot open Superfile window: {error:#}");
+                return;
+            }
             superfile_services::telemetry::track("window_opened", []);
             cx.activate(true);
-        }
-        Err(error) => log::error!("Cannot open Superfile window: {error:#}"),
-    }
+            for action in pending.0 {
+                action(cx);
+            }
+        });
+    })
+    .detach();
 }
 
 fn workspace_window_options(cx: &App) -> WindowOptions {
@@ -1251,22 +1260,6 @@ fn workspace_window_options(cx: &App) -> WindowOptions {
         }),
         ..gpui_kit::component::TitleBar::window_options()
     }
-}
-
-pub(crate) fn open_detached_window(
-    cx: &mut App,
-) -> anyhow::Result<(Entity<Workspace>, AnyWindowHandle)> {
-    if let Some(reused) = append_workspace(None, None, cx) {
-        return Ok(reused);
-    }
-    let (handle, host) = gpui_kit::open_window(workspace_window_options(cx), cx, |window, cx| {
-        let host = cx.new(crate::views::workspace_window::WorkspaceWindow::new);
-        host.update(cx, |host, cx| host.append(None, None, window, cx));
-        host
-    })?;
-    superfile_services::telemetry::track("window_opened", []);
-    cx.activate(true);
-    Ok((host.read(cx).slots[0].view.clone(), handle))
 }
 
 pub(crate) fn register_workspace(view: &Entity<Workspace>, handle: AnyWindowHandle, cx: &mut App) {
@@ -1312,20 +1305,19 @@ impl Global for QuitSession {}
 
 #[cfg(test)]
 mod window_tests {
-    use super::{NewFile, OpenWorkspaces, QuitSession, Workspace, request_quit};
-    use gpui_kit::{
-        AppContext, Bounds, KeyBinding, TestAppContext, WindowBounds, WindowOptions, px, size,
-        test::TestWindowExt,
-    };
+    use super::{NewFile, OpenWorkspaces, QuitSession, Workspace, request_quit, shortcuts};
+    use gpui_kit::{AppContext, TestAppContext, px, size, test::TestWindowExt};
 
     #[gpui_kit::test]
     fn unnamed_folderless_workspace_is_reachable_from_home(cx: &mut TestAppContext) {
-        let (view, handle) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
             cx.set_global(OpenWorkspaces::default());
-            super::open_detached_window(cx).unwrap()
+            super::open_workspace(None, cx);
         });
+        cx.run_until_parked();
+        let (view, handle) = cx.update(|cx| super::active_visible_workspace(cx).unwrap());
         cx.update_window(handle, |_, window, cx| {
             assert!(view.read(cx).is_home());
             let id = format!("workspace-{}", view.read(cx).workspace_descriptor().id);
@@ -1358,6 +1350,34 @@ mod window_tests {
     }
 
     #[gpui_kit::test]
+    fn cold_start_queues_files_in_one_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["first.txt", "second.txt"].map(|name| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            path.canonicalize().unwrap()
+        });
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::remote::init(Default::default(), cx);
+            crate::app::recent_paths::init(cx);
+            cx.set_global(OpenWorkspaces::default());
+            for path in &paths {
+                let url = superfile_services::instance::launch_url(path).unwrap();
+                super::open_system_files(vec![url], cx);
+            }
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.windows().len(), 1);
+            assert_eq!(OpenWorkspaces::windows(cx).len(), 1);
+            // Each newly opened file takes the leftmost tab.
+            let [first, second] = paths;
+            assert_eq!(super::open_document_paths(cx), [second, first]);
+        });
+    }
+
+    #[gpui_kit::test]
     fn cli_directory_open_and_add_preserve_existing_workspace_tabs(cx: &mut TestAppContext) {
         let dir_a = tempfile::tempdir().unwrap();
         let dir_b = tempfile::tempdir().unwrap();
@@ -1367,7 +1387,7 @@ mod window_tests {
         std::fs::write(&alpha_path, "alpha").unwrap();
         std::fs::write(dir_b_path.join("beta.txt"), "beta").unwrap();
 
-        let (view, _handle) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
             crate::app::recent_paths::init(cx);
@@ -1375,6 +1395,9 @@ mod window_tests {
             cx.set_global(OpenWorkspaces::default());
             cx.set_global(super::RecentWorkspaces::default());
             super::open_workspace(Some(dir_a_path.clone()), cx);
+        });
+        cx.run_until_parked();
+        let (view, _handle) = cx.update(|cx| {
             OpenWorkspaces::windows(cx)
                 .into_iter()
                 .next()
@@ -1497,29 +1520,17 @@ mod window_tests {
             crate::app::remote::init(Default::default(), cx);
             cx.set_global(OpenWorkspaces::default());
             cx.set_global(QuitSession::default());
-            cx.bind_keys([KeyBinding::new("secondary-n", NewFile, None)]);
+            cx.bind_keys([shortcuts::binding(cx, "secondary-n", NewFile, None)]);
         });
         let mut views = Vec::new();
         let mut handles = Vec::new();
         for text in ["first unsaved note", "second unsaved note"] {
-            let (handle, view) = cx.update(|cx| {
-                let (handle, view) = gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                            None,
-                            size(px(1000.), px(700.)),
-                            cx,
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| cx.new(|cx| Workspace::new(None, window, cx)),
-                )
-                .unwrap();
-                cx.global_mut::<OpenWorkspaces>()
-                    .0
-                    .push((view.downgrade(), handle));
-                (handle, view)
+            let (handle, view) =
+                crate::test_support::window(cx, Some(size(px(1000.), px(700.))), |window, cx| {
+                    cx.new(|cx| Workspace::new(None, window, cx))
+                });
+            cx.update(|cx| {
+                super::register_workspace(&view, handle, cx);
             });
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);

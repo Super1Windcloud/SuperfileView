@@ -409,8 +409,8 @@ impl Render for PdfReader {
 mod tests {
     use super::{Page, PdfReader};
     use gpui_kit::{
-        App, AppContext, Bounds, PlatformInput, ScrollDelta, ScrollWheelEvent, TestAppContext,
-        TouchPhase, Window, WindowBounds, WindowOptions, point, px, size, test::TestWindowExt,
+        App, AppContext, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+        Window, point, px, size, test::TestWindowExt,
     };
     use std::path::PathBuf;
 
@@ -419,12 +419,8 @@ mod tests {
         let path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/continuous-pages.pdf");
         cx.update(gpui_kit::init);
-        let (handle, pdf) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|cx| PdfReader::new(path, cx))
-            })
-            .unwrap()
-        });
+        let (handle, pdf) =
+            crate::test_support::window(cx, None, |_, cx| cx.new(|cx| PdfReader::new(path, cx)));
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -478,21 +474,10 @@ mod tests {
         let path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/continuous-pages.pdf");
         cx.update(gpui_kit::init);
-        let (handle, reader) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                        None,
-                        size(px(480.), px(360.)),
-                        cx,
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|cx| PdfReader::new(path, cx)),
-            )
-            .unwrap()
-        });
+        let (handle, reader) =
+            crate::test_support::window(cx, Some(size(px(480.), px(360.))), |_, cx| {
+                cx.new(|cx| PdfReader::new(path, cx))
+            });
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -506,7 +491,7 @@ mod tests {
             let pos = viewport.center();
             let scroll = |dy, window: &mut Window, cx: &mut App| {
                 window.dispatch_event(
-                    PlatformInput::ScrollWheel(ScrollWheelEvent {
+                    PlatformInput::Scroll(ScrollEvent {
                         position: pos,
                         delta: ScrollDelta::Pixels(point(px(0.), dy)),
                         touch_phase: TouchPhase::Moved,

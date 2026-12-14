@@ -384,9 +384,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{DiskAction, Encoding, Workspace, files};
-    use gpui_kit::{
-        AppContext, TestAppContext, WindowOptions, component::WindowExt, test::TestWindowExt,
-    };
+    use gpui_kit::{AppContext, TestAppContext, component::WindowExt, test::TestWindowExt};
 
     #[cfg(unix)]
     #[gpui_kit::test]
@@ -408,23 +406,22 @@ mod tests {
         )
         .unwrap();
         let content = remote.read_content(&path, &Default::default()).unwrap();
-        let (handle, view) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    let mut workspace = Workspace::new(None, window, cx);
-                    let mut reader = super::Reader::from_content(content, window, cx);
-                    reader.set_remote(remote.clone(), path.clone(), false, cx);
-                    workspace.recent_id = "ssh-workspace-test".into();
-                    workspace.remote = Some(remote);
-                    workspace.tabs.push(super::Tab::document(reader));
-                    workspace.active = Some(0);
-                    workspace.empty_home = false;
-                    workspace
-                })
+        });
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| {
+                let mut workspace = Workspace::new(None, window, cx);
+                let mut reader = super::Reader::from_content(content, window, cx);
+                reader.set_remote(remote.clone(), path.clone(), false, cx);
+                workspace.recent_id = "ssh-workspace-test".into();
+                workspace.remote = Some(remote);
+                workspace.tabs.push(super::Tab::document(reader));
+                workspace.active = Some(0);
+                workspace.empty_home = false;
+                workspace
             })
-            .unwrap()
         });
         let editor = cx.update(|cx| view.read(cx).active_reader().unwrap().editor().unwrap());
         cx.update_window(handle, |_, window, cx| {
@@ -490,13 +487,12 @@ mod tests {
         let base = "title\r\nshared\r\nfooter\r\n";
         std::fs::write(&original, encode(base)).unwrap();
         std::fs::write(dir.path().join(".editorconfig"), "root = true\n[*]\nend_of_line=crlf\ntrim_trailing_whitespace=true\ninsert_final_newline=true\n").unwrap();
-        let (handle, view) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(Some(original.clone()), window, cx))
-            })
-            .unwrap()
+        });
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(Some(original.clone()), window, cx))
         });
         cx.run_until_parked();
         let edit = cx.update(|cx| view.read(cx).active_reader().unwrap().editor().unwrap());

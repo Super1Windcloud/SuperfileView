@@ -10,11 +10,11 @@ pub(super) struct HistorySwipe {
 impl Workspace {
     pub(super) fn zoom_document_text(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         cx: &mut Context<Self>,
     ) -> bool {
         let modifiers = event.modifiers;
-        if !(modifiers.secondary() || modifiers.control)
+        if !(modifiers.secondary(cx) || modifiers.control)
             || modifiers.shift
             || modifiers.alt
             || modifiers.function
@@ -41,7 +41,7 @@ impl Workspace {
 
     pub(super) fn history_swipe(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -103,9 +103,8 @@ mod tests {
     use crate::app::text_zoom;
     use crate::views::{reader::Reader, workspace::Tab};
     use gpui_kit::{
-        AppContext, Bounds, InputEvent, Modifiers, Pixels, PlatformInput, Point, ScrollDelta,
-        ScrollWheelEvent, TestAppContext, TouchPhase, WindowBounds, WindowOptions, point, px, size,
-        test::TestWindowExt,
+        AppContext, InputEvent, Modifiers, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
+        TestAppContext, TouchPhase, point, px, size, test::TestWindowExt,
     };
     use superfile_core::{Document, DocumentKind};
 
@@ -114,11 +113,12 @@ mod tests {
     }
 
     fn scroll(position: Point<Pixels>, delta: ScrollDelta, modifiers: Modifiers) -> PlatformInput {
-        ScrollWheelEvent {
+        ScrollEvent {
             position,
             delta,
             modifiers,
             touch_phase: TouchPhase::Moved,
+            source: gpui_kit::ScrollSource::Pointer,
         }
         .to_platform_input()
     }
@@ -133,53 +133,42 @@ mod tests {
             platform: cfg!(target_os = "macos"),
             ..Modifiers::default()
         };
-        let (handle, workspace, other_handle, other_workspace) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
             text_zoom::init_test(0, cx);
-            let open = |files: &[(&str, &str)], cx: &mut gpui_kit::App| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(1000.), px(700.)),
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        cx.new(|cx| {
-                            let mut workspace = Workspace::new(None, window, cx);
-                            workspace.empty_home = false;
-                            workspace.active = Some(0);
-                            for &(path, text) in files {
-                                workspace.tabs.push(Tab::document(Reader::new(
-                                    Document {
-                                        format: Default::default(),
-                                        path: path.into(),
-                                        kind: DocumentKind::Text,
-                                        text: text.into(),
-                                    },
-                                    window,
-                                    cx,
-                                )));
-                            }
-                            workspace
-                        })
-                    },
-                )
-                .unwrap()
-            };
-            let (handle, workspace) = open(
-                &[
-                    ("first.txt", &text),
-                    ("second.csv", "name,value\nexample,123\n"),
-                ],
-                cx,
-            );
-            let (other_handle, other_workspace) = open(&[("other.txt", &text)], cx);
-            (handle, workspace, other_handle, other_workspace)
         });
+        let open = |files: &[(&str, &str)], cx: &mut TestAppContext| {
+            crate::test_support::window(cx, Some(size(px(1000.), px(700.))), |window, cx| {
+                cx.new(|cx| {
+                    let mut workspace = Workspace::new(None, window, cx);
+                    workspace.empty_home = false;
+                    workspace.active = Some(0);
+                    for &(path, text) in files {
+                        workspace.tabs.push(Tab::document(Reader::new(
+                            Document {
+                                format: Default::default(),
+                                path: path.into(),
+                                kind: DocumentKind::Text,
+                                text: text.into(),
+                            },
+                            window,
+                            cx,
+                        )));
+                    }
+                    workspace
+                })
+            })
+        };
+        let (handle, workspace) = open(
+            &[
+                ("first.txt", &text),
+                ("second.csv", "name,value\nexample,123\n"),
+            ],
+            cx,
+        );
+        let (other_handle, other_workspace) = open(&[("other.txt", &text)], cx);
+
         let other_initial_height = cx
             .update_window(other_handle, |_, window, cx| {
                 window.render_frame(cx);

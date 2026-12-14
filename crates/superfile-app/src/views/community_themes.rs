@@ -555,29 +555,17 @@ impl Render for CommunityThemes {
 mod tests {
     use super::{CommunityTheme, CommunityThemes, InstalledTheme, themes};
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{
-        AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
-    };
+    use gpui_kit::{AppContext, TestAppContext, px, size};
 
     #[gpui_kit::test]
     fn search_and_installed_filter_preserve_available_packages_without_network(
         cx: &mut TestAppContext,
     ) {
         cx.update(gpui_kit::init);
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(560.), px(600.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| CommunityThemes::new(window, cx)),
-            )
-            .unwrap()
-        });
+        let (handle, view) =
+            crate::test_support::window(cx, Some(size(px(560.), px(600.))), |window, cx| {
+                cx.new(|cx| CommunityThemes::new(window, cx))
+            });
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
                 let entry = |name: &str, author: &str, repo: &str| CommunityTheme {

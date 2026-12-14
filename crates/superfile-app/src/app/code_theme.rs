@@ -311,13 +311,6 @@ struct ThemedEditor {
     style: InputEditorStyle,
 }
 
-impl IntoElement for ThemedEditor {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for ThemedEditor {
     type RequestLayoutState = ();
     type PrepaintState = ();

@@ -798,7 +798,7 @@ mod tests {
     use super::{
         BookView, Catalog, Chapter, Format, Policy, PreparedChapter, ReaderHost, Request, TocEntry,
     };
-    use gpui_kit::{AppContext, Entity, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext, Entity, TestAppContext};
     use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
     use superfile_core::resources::{ResourceClass, ResourcePool};
 
@@ -844,29 +844,26 @@ mod tests {
                 depth: 1,
             }],
         });
-        let (_, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    BookView::new(
-                        catalog.clone(),
-                        ReaderHost {
-                            translate: str::to_owned,
-                            action: |_, _, _| {},
-                            base_font_size: |_| gpui_kit::px(16.),
-                            font_size: |size, _| size,
-                            resources: pool.clone(),
-                        },
-                        Policy {
-                            label_chars: 4,
-                            toc_depth: 3,
-                        },
-                        pool.track(100, ResourceClass::State),
-                        window,
-                        cx,
-                    )
-                })
+        let (_, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| {
+                BookView::new(
+                    catalog.clone(),
+                    ReaderHost {
+                        translate: str::to_owned,
+                        action: |_, _, _| {},
+                        base_font_size: |_| gpui_kit::px(16.),
+                        font_size: |size, _| size,
+                        resources: pool.clone(),
+                    },
+                    Policy {
+                        label_chars: 4,
+                        toc_depth: 3,
+                    },
+                    pool.track(100, ResourceClass::State),
+                    window,
+                    cx,
+                )
             })
-            .unwrap()
         });
         (catalog, view)
     }

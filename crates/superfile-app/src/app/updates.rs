@@ -629,21 +629,23 @@ pub(crate) fn shutdown(cx: &mut App) -> (Option<Task<()>>, Option<Task<()>>, Opt
     })
 }
 pub(crate) fn start_application(path: Option<PathBuf>, urls: Vec<String>, cx: &mut App) {
-    cx.global_mut::<super::workspace_sessions::SavedWorkspaces>()
-        .restoring = true;
     let restored = super::workspace_sessions::restore_windows(cx);
-    cx.global_mut::<super::workspace_sessions::SavedWorkspaces>()
-        .restoring = false;
-    if !urls.is_empty() {
-        super::open_system_files(urls, cx);
-    } else if let Some(path) = path {
-        #[cfg(target_os = "macos")]
-        super::open_workspace(Some(path), cx);
-        #[cfg(not(target_os = "macos"))]
-        super::open_external_workspace(path, cx);
-    } else if !restored && cx.windows().is_empty() {
-        super::open_workspace(None, cx);
-    }
+    super::after_window_open(cx, move |cx| {
+        if !urls.is_empty() {
+            super::open_system_files(urls, cx);
+        } else if let Some(path) = path {
+            #[cfg(target_os = "macos")]
+            super::open_workspace(Some(path), cx);
+            #[cfg(not(target_os = "macos"))]
+            super::open_external_workspace(path, cx);
+        } else if !restored && cx.windows().is_empty() {
+            super::open_workspace(None, cx);
+        }
+        super::after_window_open(cx, acknowledge_startup);
+    });
+}
+
+fn acknowledge_startup(cx: &mut App) {
     if !cfg!(debug_assertions)
         && env!("SUPERFILE_BUILD_CHANNEL") == "release"
         && let Some(handle) = cx.windows().first().copied()

@@ -108,12 +108,6 @@ struct Probe {
     editor: Entity<EditorState>,
     paints: Paints,
 }
-impl IntoElement for Probe {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for Probe {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -268,6 +262,7 @@ pub(crate) fn run() -> Result<()> {
             cx.set_global(Driver(None));
             profiler::set_trace_enabled(true);
             let paints = Paints::default();
+            let view_paints = paints.clone();
             let created = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -282,25 +277,25 @@ pub(crate) fn run() -> Result<()> {
                     ..Default::default()
                 },
                 cx,
-                |_, cx| {
+                move |_, cx| {
                     cx.new(|_| MeasurementView {
                         reader: None,
-                        paints: paints.clone(),
+                        paints: view_paints,
                     })
                 },
             );
-            let (handle, view) = match created {
-                Ok(created) => created,
-                Err(error) => {
-                    let error = Err(error);
-                    print_outcome(&error);
-                    *result.borrow_mut() = Some(error);
-                    cx.quit();
-                    return;
-                }
-            };
-            cx.activate(true);
             let task = cx.spawn(async move |cx| {
+                let (handle, view) = match created.await {
+                    Ok(created) => created,
+                    Err(error) => {
+                        let error = Err(error);
+                        print_outcome(&error);
+                        *result.borrow_mut() = Some(error);
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                cx.update(|cx| cx.activate(true));
                 let measured = measure(path, handle, view, paints, cx).await;
                 print_outcome(&measured);
                 *result.borrow_mut() = Some(measured);
@@ -453,7 +448,7 @@ async fn measure(
         let started = Instant::now();
         handle.update(cx, |_, window, cx| {
             window.dispatch_event(
-                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                PlatformInput::Scroll(ScrollEvent {
                     position: point(px(400.), px(300.)),
                     delta: ScrollDelta::Pixels(point(
                         px(0.),

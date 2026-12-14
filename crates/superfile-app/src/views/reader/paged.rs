@@ -857,7 +857,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn paged_search_selects_an_offscreen_match_and_restores_its_offset(cx: &mut TestAppContext) {
-        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use gpui_kit::test::TestWindowExt;
         use superfile_core::session::ReadingPosition;
         use superfile_services::paged::{PAGE_BYTES, read_page};
         let directory = tempfile::tempdir().unwrap();
@@ -865,12 +865,11 @@ mod tests {
         let prefix = "a\n".repeat(PAGE_BYTES as usize);
         let offset = prefix.len() as u64;
         std::fs::write(&path, format!("{prefix}match 中文\nend\n")).unwrap();
-        let (handle, reader) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| PagedReader::readonly(read_page(&path, 0, false).unwrap()))
-            })
-            .unwrap()
+        });
+        let (handle, reader) = crate::test_support::window(cx, None, |_, cx| {
+            cx.new(|_| PagedReader::readonly(read_page(&path, 0, false).unwrap()))
         });
         cx.update_window(handle, |_, window, cx| {
             reader.update(cx, |view, cx| view.find_in_active_source(window, cx));

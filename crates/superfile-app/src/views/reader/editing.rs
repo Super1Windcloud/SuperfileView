@@ -231,8 +231,8 @@ mod editing_tests {
     use super::{Reader, Renderer, json_format};
     use gpui_kit::ScrollHandle;
     use gpui_kit::{
-        App, AppContext, Bounds, Context, Entity, Focusable, IntoElement, Point, Render,
-        TestAppContext, Window, WindowBounds, WindowOptions, px, size, test::TestWindowExt,
+        App, AppContext, Context, Entity, Focusable, IntoElement, Render, TestAppContext, Window,
+        px, size, test::TestWindowExt,
     };
     use superfile_core::{Document, DocumentKind};
 
@@ -247,19 +247,8 @@ mod editing_tests {
         build: impl FnOnce(&mut Window, &mut App) -> Reader,
     ) -> (gpui_kit::AnyWindowHandle, Entity<Fixture>) {
         cx.update(gpui_kit::init);
-        cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(900.), px(600.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| Fixture(build(window, cx))),
-            )
-            .unwrap()
+        crate::test_support::window(cx, Some(size(px(900.), px(600.))), |window, cx| {
+            cx.new(|cx| Fixture(build(window, cx)))
         })
     }
     #[gpui_kit::test]

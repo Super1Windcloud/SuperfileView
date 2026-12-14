@@ -523,7 +523,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{EntryTransfer, Workspace};
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
+    use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
 
     #[gpui_kit::test]
     fn rename_retains_tab_and_locates_a_file_moved_externally(cx: &mut TestAppContext) {
@@ -537,11 +537,8 @@ mod tests {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
         });
-        let (handle, workspace) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(Some(original.clone()), window, cx))
-            })
-            .unwrap()
+        let (handle, workspace) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(Some(original.clone()), window, cx))
         });
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {

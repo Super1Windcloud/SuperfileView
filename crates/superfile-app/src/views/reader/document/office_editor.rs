@@ -390,7 +390,7 @@ mod tests {
     use crate::views::reader::{
         contract::ReaderPersistence, document::DocumentSurface, surface::ReaderSurface,
     };
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
+    use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
     use std::{fs::File, io::Write};
     use superfile_services::office_edit;
 
@@ -423,13 +423,12 @@ mod tests {
             package.write_all(text.as_bytes()).unwrap();
         }
         drop(package.finish().unwrap());
-        let (window, reader) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|cx| DocumentReader::new(path.clone(), false, false, cx))
-            })
-            .unwrap()
+        });
+        let (window, reader) = crate::test_support::window(cx, None, |_, cx| {
+            cx.new(|cx| DocumentReader::new(path.clone(), false, false, cx))
         });
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {

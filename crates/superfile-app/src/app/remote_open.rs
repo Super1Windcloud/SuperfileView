@@ -114,16 +114,18 @@ fn open(mut request: RemoteOpen, cx: &mut App) {
         cx.activate(true);
     } else {
         super::open_recent_workspace(recent, cx);
-        for (view, handle) in super::OpenWorkspaces::windows(cx) {
-            let Some(view) = view.upgrade() else { continue };
-            if view.read(cx).workspace_descriptor().id == id {
-                let _ = handle.update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| {
-                        view.open_external_remote(request.file, window, cx)
+        super::after_window_open(cx, move |cx| {
+            for (view, handle) in super::OpenWorkspaces::windows(cx) {
+                let Some(view) = view.upgrade() else { continue };
+                if view.read(cx).workspace_descriptor().id == id {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.open_external_remote(request.file, window, cx)
+                        });
                     });
-                });
-                break;
+                    break;
+                }
             }
-        }
+        });
     }
 }

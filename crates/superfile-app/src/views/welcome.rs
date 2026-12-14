@@ -687,7 +687,7 @@ pub fn welcome(
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext, Bounds, Pixels, Point, TestAppContext, WindowBounds, WindowOptions,
+        AppContext, Bounds, Pixels, TestAppContext,
         component::{Theme, ThemeMode},
         px, size,
         test::TestWindowExt,
@@ -706,22 +706,10 @@ mod tests {
             (ThemeMode::Dark, 1470., 855.),
         ] {
             cx.update(|cx| Theme::change(mode, None, cx));
-            let (handle, _) = cx.update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: Point::default(),
-                            size: size(px(width), px(height)),
-                        })),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        cx.new(|cx| super::super::workspace::Workspace::new(None, window, cx))
-                    },
-                )
-                .unwrap()
-            });
+            let (handle, _) =
+                crate::test_support::window(cx, Some(size(px(width), px(height))), |window, cx| {
+                    cx.new(|cx| super::super::workspace::Workspace::new(None, window, cx))
+                });
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 let mut previous: Option<Bounds<Pixels>> = None;

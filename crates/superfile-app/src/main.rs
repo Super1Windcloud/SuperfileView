@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod app;
+#[cfg(test)]
+mod test_support;
 mod views;
 
 fn main() -> anyhow::Result<()> {

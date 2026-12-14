@@ -903,7 +903,7 @@ impl Workspace {
 #[cfg(test)]
 mod incoming_file_tests {
     use super::Workspace;
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext, TestAppContext};
 
     #[gpui_kit::test]
     fn finder_files_leave_start_page_and_reuse_the_existing_reader(cx: &mut TestAppContext) {
@@ -912,11 +912,8 @@ mod incoming_file_tests {
         std::fs::write(&path, "Finder opened this file").unwrap();
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::app::remote::init(Default::default(), cx));
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(None, window, cx))
-            })
-            .unwrap()
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(None, window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
@@ -971,11 +968,8 @@ mod incoming_file_tests {
         std::fs::write(&binary, [0, 255, 0, 255]).unwrap();
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::app::remote::init(Default::default(), cx));
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(Some(first.clone()), window, cx))
-            })
-            .unwrap()
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(Some(first.clone()), window, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
@@ -1028,7 +1022,7 @@ mod incoming_file_tests {
 #[cfg(test)]
 mod tests {
     use super::Workspace;
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
+    use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
 
     #[gpui_kit::test]
     fn temporary_previews_reuse_one_locked_slot_and_pin_into_the_session(cx: &mut TestAppContext) {
@@ -1042,11 +1036,8 @@ mod tests {
         }
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::app::remote::init(Default::default(), cx));
-        let (handle, workspace) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(None, window, cx))
-            })
-            .unwrap()
+        let (handle, workspace) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(None, window, cx))
         });
         for path in &paths {
             cx.update_window(handle, |_, window, cx| {
@@ -1129,11 +1120,8 @@ mod tests {
                 cx,
             );
         });
-        let (handle, workspace) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(None, window, cx))
-            })
-            .unwrap()
+        let (handle, workspace) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(None, window, cx))
         });
         cx.update_window(handle, |_, w, cx| {
             workspace.update(cx, |v, cx| {
@@ -1199,11 +1187,8 @@ mod tests {
         }
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::app::remote::init(Default::default(), cx));
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Workspace::new(None, window, cx))
-            })
-            .unwrap()
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(None, window, cx))
         });
         for path in &paths[..2] {
             cx.update_window(handle, |_, window, cx| {

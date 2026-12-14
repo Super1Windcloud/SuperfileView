@@ -750,37 +750,34 @@ mod tests {
         TableDelegate, TableEvent,
     };
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions, point, px};
+    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, point, px};
     use std::{cell::RefCell, rc::Rc};
     use superfile_core::resources::{ResourcePool, TextRowsBuilder};
 
     fn open(cx: &mut TestAppContext, pool: &ResourcePool) -> (AnyWindowHandle, Entity<SqliteView>) {
         cx.update(gpui_kit::init);
-        cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    let mut view = SqliteView::new(
-                        ReaderHost {
-                            translate: str::to_owned,
-                            action: |_, _, _| {},
-                            base_font_size: |_| gpui_kit::px(16.),
-                            font_size: |size, _| size,
-                            resources: pool.clone(),
-                        },
-                        Policy {
-                            page_rows: 100,
-                            column_window: 2,
-                            text_page_bytes: 1024,
-                        },
-                        false,
-                        window,
-                        cx,
-                    );
-                    view.bind_window(window, cx);
-                    view
-                })
+        crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| {
+                let mut view = SqliteView::new(
+                    ReaderHost {
+                        translate: str::to_owned,
+                        action: |_, _, _| {},
+                        base_font_size: |_| gpui_kit::px(16.),
+                        font_size: |size, _| size,
+                        resources: pool.clone(),
+                    },
+                    Policy {
+                        page_rows: 100,
+                        column_window: 2,
+                        text_page_bytes: 1024,
+                    },
+                    false,
+                    window,
+                    cx,
+                );
+                view.bind_window(window, cx);
+                view
             })
-            .unwrap()
         })
     }
     fn page(pool: &ResourcePool) -> SqlitePage {

@@ -23,7 +23,7 @@ pub(super) fn run(instance: Instance, urls: Vec<String>, error: String) -> anyho
             ))),
             ..Default::default()
         };
-        if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
+        let created = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title("Superfile");
             cx.new(|_| Recovery {
                 _instance: instance,
@@ -33,12 +33,15 @@ pub(super) fn run(instance: Instance, urls: Vec<String>, error: String) -> anyho
                 error,
                 check: None,
             })
-        }) {
-            log::error!("Cannot open application data recovery window: {error:#}");
-            cx.quit();
-        } else {
-            cx.activate(true);
-        }
+        });
+        cx.spawn(async move |cx| match created.await {
+            Ok(_) => cx.update(|cx| cx.activate(true)),
+            Err(error) => {
+                log::error!("Cannot open application data recovery window: {error:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
     });
     Ok(())
 }

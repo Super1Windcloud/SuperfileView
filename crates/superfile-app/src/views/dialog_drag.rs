@@ -148,7 +148,7 @@ pub(crate) fn title(
     drag: &Entity<DialogDrag>,
     label: impl IntoElement,
     cx: &App,
-) -> impl IntoElement {
+) -> impl IntoElement + 'static {
     handle(title_id(drag), drag.clone(), label, cx)
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn handle(
     drag: Entity<DialogDrag>,
     child: impl IntoElement,
     cx: &App,
-) -> impl IntoElement {
+) -> impl IntoElement + 'static {
     let (bounds, dragging) = {
         let state = drag.read(cx);
         (
@@ -223,29 +223,19 @@ pub(crate) fn handle(
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext as _, Bounds, Empty, ParentElement, TestAppContext, WindowBounds, WindowOptions,
-        point, px, size, test::TestWindowExt,
+        AppContext as _, Bounds, Empty, ParentElement, TestAppContext, point, px, size,
+        test::TestWindowExt,
     };
 
     fn host(cx: &mut TestAppContext) -> gpui_kit::AnyWindowHandle {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_reduce_motion(true);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                        None,
-                        size(px(1000.), px(800.)),
-                        cx,
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| Empty),
-            )
-            .unwrap()
-            .0
+        });
+        crate::test_support::window(cx, Some(size(px(1000.), px(800.))), |_, cx| {
+            cx.new(|_| Empty)
         })
+        .0
     }
 
     #[gpui_kit::test]

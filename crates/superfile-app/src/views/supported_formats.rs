@@ -190,29 +190,16 @@ impl Render for SupportedFormats {
 mod tests {
     use super::{Editing, InputEvent, show};
     use gpui_kit::{
-        AppContext, Bounds, Empty, TestAppContext, WindowBounds, WindowOptions,
-        component::WindowExt, px, size, test::TestWindowExt,
+        AppContext, Empty, TestAppContext, component::WindowExt, px, size, test::TestWindowExt,
     };
 
     #[gpui_kit::test]
     fn format_dialog_filters_extensions_and_shows_editable_capabilities(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let handle = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                        None,
-                        size(px(640.), px(540.)),
-                        cx,
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| Empty),
-            )
-            .unwrap()
-            .0
-        });
+        let handle = crate::test_support::window(cx, Some(size(px(640.), px(540.))), |_, cx| {
+            cx.new(|_| Empty)
+        })
+        .0;
         let dialog = cx
             .update_window(handle, |_, window, cx| {
                 let dialog = show(window, cx).unwrap();

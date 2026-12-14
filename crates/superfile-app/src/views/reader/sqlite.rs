@@ -1019,7 +1019,7 @@ impl super::surface::ReaderSurface for SqliteSurface {
 #[cfg(test)]
 mod tests {
     use super::{Navigation, Request, Scheduler, SqliteReader, limits};
-    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
+    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
 
     fn settle(cx: &mut TestAppContext, reader: &Entity<SqliteReader>) {
         cx.run_until_parked();
@@ -1046,20 +1046,17 @@ mod tests {
         path: &std::path::Path,
     ) -> (AnyWindowHandle, Entity<SqliteReader>) {
         cx.update(gpui_kit::init);
-        let (handle, reader) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    SqliteReader::with_scheduler(
-                        path.to_path_buf(),
-                        None,
-                        false,
-                        Scheduler::from_policy(),
-                        window,
-                        cx,
-                    )
-                })
+        let (handle, reader) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| {
+                SqliteReader::with_scheduler(
+                    path.to_path_buf(),
+                    None,
+                    false,
+                    Scheduler::from_policy(),
+                    window,
+                    cx,
+                )
             })
-            .unwrap()
         });
         settle(cx, &reader);
         (handle, reader)
@@ -1315,20 +1312,17 @@ mod tests {
         drop(img_conn);
 
         cx.update(gpui_kit::init);
-        let (_handle, reader) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    SqliteReader::with_scheduler(
-                        data_db.clone(),
-                        Some(images_db.clone()),
-                        true,
-                        Scheduler::from_policy(),
-                        window,
-                        cx,
-                    )
-                })
+        let (_handle, reader) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| {
+                SqliteReader::with_scheduler(
+                    data_db.clone(),
+                    Some(images_db.clone()),
+                    true,
+                    Scheduler::from_policy(),
+                    window,
+                    cx,
+                )
             })
-            .unwrap()
         });
         settle(cx, &reader);
         cx.update(|cx| {

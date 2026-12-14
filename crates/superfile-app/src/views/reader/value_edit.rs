@@ -107,7 +107,7 @@ pub(super) fn replace(
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext, Context, Entity, IntoElement, Render, TestAppContext, Window, WindowOptions,
+        AppContext, Context, Entity, IntoElement, Render, TestAppContext, Window,
         component::input::EditorState, test::TestWindowExt,
     };
     use std::sync::Arc;
@@ -125,34 +125,33 @@ mod tests {
     #[gpui_kit::test]
     fn table_dialog_edits_the_exact_field_and_rejects_a_stale_source(cx: &mut TestAppContext) {
         let original = "😀,\"x\"\nother,1\n";
-        let (handle, host) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| {
-                    let editor = cx.new(|cx| {
-                        let mut editor = EditorState::new(window, cx);
-                        editor.set_value(original, window, cx);
-                        editor
-                    });
-                    let table = cx.new(super::super::csv::CsvTable::new);
-                    table.update(cx, |table, cx| {
-                        table.bind_editor(editor.downgrade(), cx);
-                        table.load(
-                            Arc::new(
-                                TextSnapshot::from_chunks(
-                                    [original].into_iter(),
-                                    superfile_services::resources::pool(),
-                                )
-                                .unwrap(),
-                            ),
-                            b',',
-                            cx,
-                        );
-                    });
-                    Preview { table, editor }
-                })
+        });
+        let (handle, host) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| {
+                let editor = cx.new(|cx| {
+                    let mut editor = EditorState::new(window, cx);
+                    editor.set_value(original, window, cx);
+                    editor
+                });
+                let table = cx.new(super::super::csv::CsvTable::new);
+                table.update(cx, |table, cx| {
+                    table.bind_editor(editor.downgrade(), cx);
+                    table.load(
+                        Arc::new(
+                            TextSnapshot::from_chunks(
+                                [original].into_iter(),
+                                superfile_services::resources::pool(),
+                            )
+                            .unwrap(),
+                        ),
+                        b',',
+                        cx,
+                    );
+                });
+                Preview { table, editor }
             })
-            .unwrap()
         });
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
@@ -199,36 +198,32 @@ mod tests {
     #[gpui_kit::test]
     fn json_tree_dialog_validates_and_updates_only_the_clicked_duplicate(cx: &mut TestAppContext) {
         let original = "{key: 0xF0, /* 👋 */ key: 'two', extra: +.50,}";
-        let (handle, _, editor) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            let mut editor_handle = None;
-            let (handle, tree) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    let editor = cx.new(|cx| {
-                        let mut editor = EditorState::new(window, cx);
-                        editor.set_value(original, window, cx);
-                        editor
-                    });
-                    let tree = cx.new(|cx| super::super::json::JsonTree::new("json5".into(), cx));
-                    tree.update(cx, |tree, cx| {
-                        tree.bind_editor(editor.downgrade(), cx);
-                        tree.load(
-                            Arc::new(
-                                TextSnapshot::from_chunks(
-                                    [original].into_iter(),
-                                    superfile_services::resources::pool(),
-                                )
-                                .unwrap(),
-                            ),
-                            cx,
-                        );
-                    });
-                    editor_handle = Some(editor);
-                    tree
-                })
-                .unwrap();
-            (handle, tree, editor_handle.unwrap())
+        cx.update(gpui_kit::init);
+        let mut editor_handle = None;
+        let (handle, _) = crate::test_support::window(cx, None, |window, cx| {
+            let editor = cx.new(|cx| {
+                let mut editor = EditorState::new(window, cx);
+                editor.set_value(original, window, cx);
+                editor
+            });
+            let tree = cx.new(|cx| super::super::json::JsonTree::new("json5".into(), cx));
+            tree.update(cx, |tree, cx| {
+                tree.bind_editor(editor.downgrade(), cx);
+                tree.load(
+                    Arc::new(
+                        TextSnapshot::from_chunks(
+                            [original].into_iter(),
+                            superfile_services::resources::pool(),
+                        )
+                        .unwrap(),
+                    ),
+                    cx,
+                );
+            });
+            editor_handle = Some(editor);
+            tree
         });
+        let editor = editor_handle.unwrap();
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);

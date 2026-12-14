@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use superfile_services::locale::tr;
 
-pub(crate) use bindings::format_shortcut_for_display;
+pub(crate) use bindings::{binding, format_shortcut_for_display};
 pub(super) use bindings::{install, take_write};
 
 pub(crate) struct Shortcuts {
@@ -74,13 +74,14 @@ impl Shortcuts {
             cx.notify();
             return;
         }
-        let Some(key) = parse_custom_key(&key.unparse()) else {
+        let os = cx.platform_info().os;
+        let Some(key) = parse_custom_key(&key.unparse(os), os) else {
             self.error = Some(tr("Use a modifier or a function key."));
             cx.notify();
             return;
         };
         let mut overrides = cx.global::<Bindings>().overrides.clone();
-        overrides.insert(name.to_owned(), key.unparse());
+        overrides.insert(name.to_owned(), key.unparse(os));
         self.save(overrides, cx);
     }
 
@@ -269,38 +270,47 @@ mod tests {
     use super::{Bindings, Overrides, Shortcuts, format_shortcut_for_display};
     use crate::app::actions::{NewFile, OpenFile};
     use gpui_kit::{
-        Action, AppContext, AsKeystroke, Empty, KeyBinding, SharedString, TestAppContext,
-        WindowOptions,
+        Action, AppContext, AsKeystroke, Empty, SharedString, TestAppContext,
         component::{WindowExt, input::Undo},
         test::TestWindowExt,
     };
     use std::{cell::Cell, rc::Rc};
 
+    #[test]
+    fn secondary_shortcuts_round_trip_for_each_desktop_os() {
+        use gpui_kit::OperatingSystem::{Linux, Mac, Windows};
+        for (os, expected) in [
+            (Mac, "cmd-shift-o"),
+            (Windows, "ctrl-shift-o"),
+            (Linux, "ctrl-shift-o"),
+        ] {
+            let key = super::parse_custom_key("secondary-shift-o", os).unwrap();
+            assert_eq!(key.unparse(os), expected);
+            assert_eq!(super::parse_custom_key(expected, os), Some(key));
+        }
+    }
+
     #[gpui_kit::test]
     fn records_conflicts_rebinds_other_windows_and_restores_defaults(cx: &mut TestAppContext) {
         let created = Rc::new(Cell::new(0));
         let opened = Rc::new(Cell::new(0));
-        let (handle, view, workspace) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             cx.bind_keys([
-                KeyBinding::new("secondary-n", NewFile, None),
-                KeyBinding::new("secondary-o", OpenFile, None),
+                crate::app::shortcuts::binding(cx, "secondary-n", NewFile, None),
+                crate::app::shortcuts::binding(cx, "secondary-o", OpenFile, None),
             ]);
             let counts = created.clone();
             cx.on_action(move |_: &NewFile, _| counts.set(counts.get() + 1));
             let counts = opened.clone();
             cx.on_action(move |_: &OpenFile, _| counts.set(counts.get() + 1));
             Bindings::install(Overrides::new(), |_| Ok(()), cx);
-            let (workspace, _) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Empty))
-                    .unwrap();
-            let (handle, view) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| Shortcuts::new(window, cx))
-                })
-                .unwrap();
-            (handle, view, workspace)
         });
+        let (workspace, _) = crate::test_support::window(cx, None, |_, cx| cx.new(|_| Empty));
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Shortcuts::new(window, cx))
+        });
+
         let record = SharedString::from(format!("record-shortcut-{}", NewFile.name()));
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -356,8 +366,8 @@ mod tests {
     fn startup_applies_saved_bindings_with_their_original_context(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.bind_keys([
-                KeyBinding::new("secondary-z", Undo, Some("Input")),
-                KeyBinding::new("secondary-n", NewFile, None),
+                crate::app::shortcuts::binding(cx, "secondary-z", Undo, Some("Input")),
+                crate::app::shortcuts::binding(cx, "secondary-n", NewFile, None),
             ]);
             Bindings::install(
                 Overrides::from([

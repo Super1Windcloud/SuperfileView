@@ -9,6 +9,22 @@ use gpui_kit::{
 use std::collections::{BTreeMap, HashSet};
 use superfile_services::{locale::tr, preferences};
 
+// The static KeyBinding constructor rejects the platform-dependent secondary alias.
+pub(crate) fn binding(
+    cx: &App,
+    keys: &'static str,
+    action: impl Action,
+    context: Option<&str>,
+) -> KeyBinding {
+    let predicate = context.map(|value| {
+        KeyBindingContextPredicate::parse(value)
+            .expect("valid key context")
+            .into()
+    });
+    KeyBinding::load(keys, Box::new(action), predicate, false, None, cx)
+        .expect("valid built-in shortcut")
+}
+
 pub(super) type Overrides = BTreeMap<String, String>;
 
 pub(super) struct Command {
@@ -73,6 +89,7 @@ fn commands() -> Vec<Command> {
 }
 
 pub(super) struct Bindings {
+    os: OperatingSystem,
     defaults: Vec<KeyBinding>,
     pub(super) commands: Vec<Command>,
     pub(super) overrides: Overrides,
@@ -100,14 +117,16 @@ impl Bindings {
                 .iter()
                 .any(|binding| binding.action().name() == command.name)
         });
+        let os = cx.platform_info().os;
         overrides.retain(|name, value| {
-            let Some(key) = parse_custom_key(value) else {
+            let Some(key) = parse_custom_key(value, os) else {
                 return false;
             };
-            *value = key.unparse();
+            *value = key.unparse(os);
             commands.iter().any(|command| command.name == name)
         });
         let mut state = Self {
+            os,
             defaults,
             commands,
             overrides,
@@ -131,7 +150,7 @@ impl Bindings {
 
     pub(super) fn display(&self, name: &str) -> String {
         if let Some(custom) = self.overrides.get(name) {
-            return format_key(custom);
+            return format_key(custom, self.os);
         }
         let mut seen = HashSet::new();
         self.defaults
@@ -145,10 +164,11 @@ impl Bindings {
 
     fn validate(&self, overrides: &Overrides) -> Result<(), (String, &'static str)> {
         for (name, value) in overrides {
-            let key = Keystroke::parse(value).expect("validated shortcut");
+            let key = Keystroke::parse_with_os(value, self.os).expect("validated shortcut");
             if let Some(other) = overrides.iter().find_map(|(other, value)| {
-                (other != name && Keystroke::parse(value).ok().as_ref() == Some(&key))
-                    .then_some(self.label(other))
+                (other != name
+                    && Keystroke::parse_with_os(value, self.os).ok().as_ref() == Some(&key))
+                .then_some(self.label(other))
             }) {
                 return Err((name.clone(), other));
             }
@@ -181,15 +201,8 @@ impl Bindings {
                     return None;
                 }
                 Some(
-                    KeyBinding::load(
-                        key,
-                        action.boxed_clone(),
-                        predicate,
-                        false,
-                        None,
-                        cx.keyboard_mapper().as_ref(),
-                    )
-                    .expect("validated shortcut"),
+                    KeyBinding::load(key, action.boxed_clone(), predicate, false, None, cx)
+                        .expect("validated shortcut"),
                 )
             })
             .collect::<Vec<_>>();
@@ -260,11 +273,11 @@ pub(in crate::app) fn take_write(cx: &mut App) -> Option<Task<()>> {
     cx.global_mut::<Bindings>().write.take()
 }
 
-pub(super) fn parse_custom_key(source: &str) -> Option<Keystroke> {
+pub(super) fn parse_custom_key(source: &str, os: OperatingSystem) -> Option<Keystroke> {
     if source.is_empty() || source.len() > 128 || source.contains(char::is_whitespace) {
         return None;
     }
-    let key = Keystroke::parse(source).ok()?;
+    let key = Keystroke::parse_with_os(source, os).ok()?;
     if key.key_char.is_some()
         || matches!(
             key.key.as_str(),
@@ -282,8 +295,8 @@ pub(super) fn parse_custom_key(source: &str) -> Option<Keystroke> {
     (modifier || function_key).then_some(key)
 }
 
-fn format_key(source: &str) -> String {
-    Keystroke::parse(source).map_or_else(|_| String::new(), |key| Kbd::format(&key))
+fn format_key(source: &str, os: OperatingSystem) -> String {
+    Keystroke::parse_with_os(source, os).map_or_else(|_| String::new(), |key| Kbd::format(&key))
 }
 
 fn format_binding(binding: &KeyBinding) -> String {
@@ -300,5 +313,8 @@ pub(crate) fn format_shortcut_for_display(action: &dyn Action, fallback: &str, c
         .borrow()
         .bindings_for_action(action)
         .next_back()
-        .map_or_else(|| format_key(fallback), format_binding)
+        .map_or_else(
+            || format_key(fallback, cx.platform_info().os),
+            format_binding,
+        )
 }

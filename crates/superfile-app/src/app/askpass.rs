@@ -148,13 +148,17 @@ pub(super) fn run() -> anyhow::Result<()> {
                 ))),
                 ..TitleBar::window_options()
             };
-            if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
+            let created = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| Prompt::new(question, confirmation, selected, window, cx))
-            }) {
-                eprintln!("Cannot open SSH authentication: {error:#}");
-                cx.quit();
-            }
-            cx.activate(true);
+            });
+            cx.spawn(async move |cx| match created.await {
+                Ok(_) => cx.update(|cx| cx.activate(true)),
+                Err(error) => {
+                    eprintln!("Cannot open SSH authentication: {error:#}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     let selected = answer
         .borrow_mut()
@@ -170,18 +174,17 @@ pub(super) fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::Prompt;
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
+    use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
     use std::{cell::RefCell, rc::Rc};
 
     #[gpui_kit::test]
     fn ssh_answer_can_be_revoked_before_closing_with_escape(cx: &mut TestAppContext) {
         let answer = Rc::new(RefCell::new(None));
-        let (window, _) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Prompt::new("Trust host?".into(), true, answer.clone(), window, cx))
-            })
-            .unwrap()
+        });
+        let (window, _) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Prompt::new("Trust host?".into(), true, answer.clone(), window, cx))
         });
         cx.update_window(window, |_, window, cx| {
             window.press("enter", cx);
@@ -200,12 +203,11 @@ mod tests {
     #[gpui_kit::test]
     fn escape_closes_the_ssh_password_prompt_with_input_focused(cx: &mut TestAppContext) {
         let answer = Rc::new(RefCell::new(None));
-        let (handle, _) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Prompt::new("Password:".into(), false, answer.clone(), window, cx))
-            })
-            .unwrap()
+        });
+        let (handle, _) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Prompt::new("Password:".into(), false, answer.clone(), window, cx))
         });
         cx.update_window(handle, |_, window, cx| window.press("escape", cx))
             .unwrap();

@@ -878,10 +878,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::Workspace;
-    use gpui_kit::{
-        AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
-        test::TestWindowExt,
-    };
+    use gpui_kit::{AppContext, TestAppContext, px, size, test::TestWindowExt};
 
     #[gpui_kit::test]
     fn autosave_mode_changes_rearm_open_dirty_editors(cx: &mut TestAppContext) {
@@ -905,11 +902,8 @@ mod tests {
                 cx,
             );
         });
-        let (handle, work) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
-                cx.new(|cx| Workspace::new(Some(first.clone()), w, cx))
-            })
-            .unwrap()
+        let (handle, work) = crate::test_support::window(cx, None, |w, cx| {
+            cx.new(|cx| Workspace::new(Some(first.clone()), w, cx))
         });
         cx.run_until_parked();
         cx.update_window(handle, |_, w, cx| {
@@ -969,11 +963,8 @@ mod tests {
                 cx,
             );
         });
-        let (handle, work) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
-                cx.new(|cx| Workspace::new(Some(path.clone()), w, cx))
-            })
-            .unwrap()
+        let (handle, work) = crate::test_support::window(cx, None, |w, cx| {
+            cx.new(|cx| Workspace::new(Some(path.clone()), w, cx))
         });
         cx.run_until_parked();
         let editor = cx.update(|cx| {
@@ -1016,26 +1007,17 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::app::remote::init(Default::default(), cx);
-            cx.bind_keys([gpui_kit::KeyBinding::new(
+            cx.bind_keys([crate::app::shortcuts::binding(
+                cx,
                 "secondary-s",
                 crate::app::actions::SaveFile,
                 None,
             )]);
         });
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(1000.), px(700.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| Workspace::new(Some(path.clone()), window, cx)),
-            )
-            .unwrap()
-        });
+        let (handle, view) =
+            crate::test_support::window(cx, Some(size(px(1000.), px(700.))), |window, cx| {
+                cx.new(|cx| Workspace::new(Some(path.clone()), window, cx))
+            });
         cx.run_until_parked();
         let editor = cx.update(|cx| view.read(cx).active_reader().unwrap().editor().unwrap());
         cx.update_window(handle, |_, window, cx| {

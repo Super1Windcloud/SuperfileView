@@ -408,8 +408,8 @@ impl PagedReader {
 mod tests {
     use super::{PagedReader, RETAINED_PAGES};
     use gpui_kit::{
-        AppContext, Bounds, PlatformInput, ScrollDelta, ScrollWheelEvent, TestAppContext,
-        TouchPhase, WindowBounds, WindowOptions, point, px, size, test::TestWindowExt,
+        AppContext, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, point, px,
+        size, test::TestWindowExt,
     };
     use std::io::Write;
     use superfile_services::documents::{Content, read_content};
@@ -424,21 +424,13 @@ mod tests {
         };
         let first_end = page.end;
         let total = page.total;
-        let (handle, reader) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(640.), px(360.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| PagedReader::new(page, window, cx)),
-            )
-            .unwrap()
         });
+        let (handle, reader) =
+            crate::test_support::window(cx, Some(size(px(640.), px(360.))), |window, cx| {
+                cx.new(|cx| PagedReader::new(page, window, cx))
+            });
         let scroll = |dy, cx: &mut TestAppContext| {
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
@@ -451,7 +443,7 @@ mod tests {
                     .bounds()
                     .center();
                 window.dispatch_event(
-                    PlatformInput::ScrollWheel(ScrollWheelEvent {
+                    PlatformInput::Scroll(ScrollEvent {
                         position,
                         delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
                         touch_phase: TouchPhase::Moved,

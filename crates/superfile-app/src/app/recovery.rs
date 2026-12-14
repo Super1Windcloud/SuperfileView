@@ -34,22 +34,25 @@ pub(super) fn init(cx: &mut App) {
                     drop(guard);
                     cx.update(|cx| match loaded {
                         Ok(draft) => {
-                            if super::OpenWorkspaces::windows(cx)
-                                .iter()
-                                .all(|(view, _)| view.upgrade().is_none())
+                            if !cx.has_global::<super::OpeningWindow>()
+                                && super::OpenWorkspaces::windows(cx)
+                                    .iter()
+                                    .all(|(view, _)| view.upgrade().is_none())
                             {
                                 super::open_workspace(None, cx);
                             }
-                            if let Some((view, window)) = super::OpenWorkspaces::windows(cx)
-                                .into_iter()
-                                .find(|(view, _)| view.upgrade().is_some())
-                            {
-                                let _ = window.update(cx, |_, window, cx| {
-                                    let _ = view.update(cx, |view, cx| {
-                                        view.restore_draft(draft, window, cx)
+                            super::after_window_open(cx, move |cx| {
+                                if let Some((view, window)) = super::OpenWorkspaces::windows(cx)
+                                    .into_iter()
+                                    .find(|(view, _)| view.upgrade().is_some())
+                                {
+                                    let _ = window.update(cx, |_, window, cx| {
+                                        let _ = view.update(cx, |view, cx| {
+                                            view.restore_draft(draft, window, cx)
+                                        });
                                     });
-                                });
-                            }
+                                }
+                            });
                         }
                         Err(error) => report(
                             format!(

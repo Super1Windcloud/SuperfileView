@@ -140,12 +140,6 @@ pub(super) struct PictureViewport {
     pub owner: Entity<Pictures>,
     pub content: AnyElement,
 }
-impl IntoElement for PictureViewport {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for PictureViewport {
     type RequestLayoutState = ();
     type PrepaintState = ();

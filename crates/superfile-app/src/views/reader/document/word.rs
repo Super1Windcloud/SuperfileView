@@ -722,8 +722,8 @@ impl Table {
 mod tests {
     use super::{Block, ParagraphState, TABLE_ROWS_PER_BLOCK, WordDocument, WordView, ir};
     use gpui_kit::{
-        AppContext, Bounds, Context, IntoElement, Render, TestAppContext, Window, WindowBounds,
-        WindowOptions, point, px, size, test::TestWindowExt,
+        AppContext, Context, IntoElement, Render, TestAppContext, Window, point, px, size,
+        test::TestWindowExt,
     };
 
     #[gpui_kit::test]
@@ -809,32 +809,21 @@ mod tests {
             rows: vec![first, second],
             ..Default::default()
         };
-        let (window, fixture) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                        None,
-                        size(px(420.), px(360.)),
-                        cx,
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    let memory = superfile_services::resources::pool()
-                        .reserve_working(1, 1)
-                        .unwrap();
-                    let document = WordDocument {
-                        blocks: vec![ir::Element::Table(source)],
-                        memory,
-                        partial: false,
-                    };
-                    cx.new(|cx| Fixture(WordView::new(document, cx)))
-                },
-            )
-            .unwrap()
         });
+        let (window, fixture) =
+            crate::test_support::window(cx, Some(size(px(420.), px(360.))), |_, cx| {
+                let memory = superfile_services::resources::pool()
+                    .reserve_working(1, 1)
+                    .unwrap();
+                let document = WordDocument {
+                    blocks: vec![ir::Element::Table(source)],
+                    memory,
+                    partial: false,
+                };
+                cx.new(|cx| Fixture(WordView::new(document, cx)))
+            });
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);

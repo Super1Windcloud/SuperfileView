@@ -2003,10 +2003,7 @@ mod tests {
 #[cfg(test)]
 mod interaction_tests {
     use super::{Explorer, entry_id};
-    use gpui_kit::{
-        AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
-        test::TestWindowExt,
-    };
+    use gpui_kit::{AppContext, TestAppContext, px, size, test::TestWindowExt};
     use superfile_core::DirectoryEntry;
 
     // These interaction fixtures need visible children; production roots start collapsed.
@@ -2036,11 +2033,8 @@ mod interaction_tests {
             &superfile_services::work::Cancellation::default(),
         )
         .unwrap();
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|cx| Explorer::new(root.clone(), entries, cx))
-            })
-            .unwrap()
+        let (handle, view) = crate::test_support::window(cx, None, |_, cx| {
+            cx.new(|cx| Explorer::new(root.clone(), entries, cx))
         });
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
@@ -2175,23 +2169,20 @@ mod interaction_tests {
     fn a_directory_with_ten_thousand_files_renders_and_keeps_selection(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let started = std::time::Instant::now();
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|cx| {
-                    Explorer::new(
-                        "/fixture".into(),
-                        (0..10_000)
-                            .map(|i| DirectoryEntry {
-                                path: format!("/fixture/file-{i:05}.txt").into(),
-                                is_dir: false,
-                                is_symlink: false,
-                            })
-                            .collect(),
-                        cx,
-                    )
-                })
+        let (handle, view) = crate::test_support::window(cx, None, |_, cx| {
+            cx.new(|cx| {
+                Explorer::new(
+                    "/fixture".into(),
+                    (0..10_000)
+                        .map(|i| DirectoryEntry {
+                            path: format!("/fixture/file-{i:05}.txt").into(),
+                            is_dir: false,
+                            is_symlink: false,
+                        })
+                        .collect(),
+                    cx,
+                )
             })
-            .unwrap()
         });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -2264,34 +2255,22 @@ mod interaction_tests {
     fn file_tree_click_keeps_scroll_but_tab_reveal_moves_it(cx: &mut TestAppContext) {
         let target = std::path::PathBuf::from("/fixture/file-35.txt");
         cx.update(gpui_kit::init);
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(400.), px(500.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        expanded_fixture(
-                            "/fixture".into(),
-                            (0..60)
-                                .map(|i| DirectoryEntry {
-                                    path: format!("/fixture/file-{i}.txt").into(),
-                                    is_dir: false,
-                                    is_symlink: false,
-                                })
-                                .collect(),
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, view) =
+            crate::test_support::window(cx, Some(size(px(400.), px(500.))), |_, cx| {
+                cx.new(|cx| {
+                    expanded_fixture(
+                        "/fixture".into(),
+                        (0..60)
+                            .map(|i| DirectoryEntry {
+                                path: format!("/fixture/file-{i}.txt").into(),
+                                is_dir: false,
+                                is_symlink: false,
+                            })
+                            .collect(),
+                        cx,
+                    )
+                })
+            });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             view.update(cx, |view, cx| {
@@ -2359,35 +2338,23 @@ mod interaction_tests {
         let long =
             std::path::PathBuf::from(format!("/fixture/{}.txt", "long-filename-".repeat(12)));
         cx.update(gpui_kit::init);
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(300.), px(300.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        expanded_fixture(
-                            "/fixture".into(),
-                            vec![short.clone(), long.clone()]
-                                .into_iter()
-                                .map(|path| DirectoryEntry {
-                                    path,
-                                    is_dir: false,
-                                    is_symlink: false,
-                                })
-                                .collect(),
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, view) =
+            crate::test_support::window(cx, Some(size(px(300.), px(300.))), |_, cx| {
+                cx.new(|cx| {
+                    expanded_fixture(
+                        "/fixture".into(),
+                        vec![short.clone(), long.clone()]
+                            .into_iter()
+                            .map(|path| DirectoryEntry {
+                                path,
+                                is_dir: false,
+                                is_symlink: false,
+                            })
+                            .collect(),
+                        cx,
+                    )
+                })
+            });
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
         cx.run_until_parked();
@@ -2402,32 +2369,20 @@ mod interaction_tests {
     fn loading_arrow_and_expanded_arrow_keep_label_in_place(cx: &mut TestAppContext) {
         let path = std::path::PathBuf::from("/fixture/folder");
         cx.update(gpui_kit::init);
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(400.), px(500.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        expanded_fixture(
-                            "/fixture".into(),
-                            vec![DirectoryEntry {
-                                path: path.clone(),
-                                is_dir: true,
-                                is_symlink: false,
-                            }],
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (handle, view) =
+            crate::test_support::window(cx, Some(size(px(400.), px(500.))), |_, cx| {
+                cx.new(|cx| {
+                    expanded_fixture(
+                        "/fixture".into(),
+                        vec![DirectoryEntry {
+                            path: path.clone(),
+                            is_dir: true,
+                            is_symlink: false,
+                        }],
+                        cx,
+                    )
+                })
+            });
         let before = cx
             .update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
@@ -2481,51 +2436,39 @@ mod interaction_tests {
             is_symlink: false,
         };
         cx.update(gpui_kit::init);
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(400.), px(500.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = expanded_fixture(
-                            "/fixture".into(),
-                            vec![DirectoryEntry {
-                                path: parent.clone(),
-                                is_dir: true,
-                                is_symlink: false,
-                            }],
-                            cx,
-                        );
-                        let mut siblings = (0..30)
-                            .map(|i| file(parent.join(format!("before-{i}"))))
-                            .collect::<Vec<_>>();
-                        siblings.push(DirectoryEntry {
-                            path: branch.clone(),
+        let (handle, view) =
+            crate::test_support::window(cx, Some(size(px(400.), px(500.))), |_, cx| {
+                cx.new(|cx| {
+                    let mut view = expanded_fixture(
+                        "/fixture".into(),
+                        vec![DirectoryEntry {
+                            path: parent.clone(),
                             is_dir: true,
                             is_symlink: false,
-                        });
-                        siblings.extend((0..100).map(|i| file(parent.join(format!("after-{i}")))));
-                        view.directories.insert(parent.clone(), siblings);
-                        view.directories.insert(
-                            branch.clone(),
-                            (0..10)
-                                .map(|i| file(branch.join(format!("file-{i}"))))
-                                .collect(),
-                        );
-                        view.expanded[0].extend([parent.clone(), branch.clone()]);
-                        view.rebuild();
-                        view
-                    })
-                },
-            )
-            .unwrap()
-        });
+                        }],
+                        cx,
+                    );
+                    let mut siblings = (0..30)
+                        .map(|i| file(parent.join(format!("before-{i}"))))
+                        .collect::<Vec<_>>();
+                    siblings.push(DirectoryEntry {
+                        path: branch.clone(),
+                        is_dir: true,
+                        is_symlink: false,
+                    });
+                    siblings.extend((0..100).map(|i| file(parent.join(format!("after-{i}")))));
+                    view.directories.insert(parent.clone(), siblings);
+                    view.directories.insert(
+                        branch.clone(),
+                        (0..10)
+                            .map(|i| file(branch.join(format!("file-{i}"))))
+                            .collect(),
+                    );
+                    view.expanded[0].extend([parent.clone(), branch.clone()]);
+                    view.rebuild();
+                    view
+                })
+            });
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
         cx.update(|cx| {
@@ -2557,43 +2500,31 @@ mod interaction_tests {
     fn repeated_cached_expansion_keeps_clicked_label_fixed(cx: &mut TestAppContext) {
         let parent = std::path::PathBuf::from("/fixture/folder");
         cx.update(gpui_kit::init);
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: size(px(400.), px(500.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = expanded_fixture(
-                            "/fixture".into(),
-                            vec![DirectoryEntry {
-                                path: parent.clone(),
-                                is_dir: true,
+        let (handle, view) =
+            crate::test_support::window(cx, Some(size(px(400.), px(500.))), |_, cx| {
+                cx.new(|cx| {
+                    let mut view = expanded_fixture(
+                        "/fixture".into(),
+                        vec![DirectoryEntry {
+                            path: parent.clone(),
+                            is_dir: true,
+                            is_symlink: false,
+                        }],
+                        cx,
+                    );
+                    view.directories.insert(
+                        parent.clone(),
+                        (0..30)
+                            .map(|i| DirectoryEntry {
+                                path: parent.join(format!("file-{i}")),
+                                is_dir: false,
                                 is_symlink: false,
-                            }],
-                            cx,
-                        );
-                        view.directories.insert(
-                            parent.clone(),
-                            (0..30)
-                                .map(|i| DirectoryEntry {
-                                    path: parent.join(format!("file-{i}")),
-                                    is_dir: false,
-                                    is_symlink: false,
-                                })
-                                .collect(),
-                        );
-                        view
-                    })
-                },
-            )
-            .unwrap()
-        });
+                            })
+                            .collect(),
+                    );
+                    view
+                })
+            });
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let original = window.find(entry_id(&parent, "label")).bounds();

@@ -1,10 +1,7 @@
 use super::{
     CancelToken, Phase, State, Updates, busy, interrupt_for_files, prepare_quit, queue_files,
 };
-use gpui_kit::{
-    AppContext, Bounds, TestAppContext, WindowBounds, WindowOptions, component::WindowExt, px,
-    size, test::TestWindowExt,
-};
+use gpui_kit::{AppContext, TestAppContext, component::WindowExt, px, size, test::TestWindowExt};
 
 #[gpui_kit::test]
 fn startup_check_starts_a_download_while_a_manual_check_waits_for_confirmation(
@@ -47,22 +44,10 @@ fn downloaded_update_waits_for_existing_dialog_and_can_be_deferred(cx: &mut Test
         phase: Phase::Ready,
         ..Default::default()
     });
-    let handle = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(650.), px(650.)),
-                    cx,
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| gpui_kit::Empty),
-        )
-        .unwrap()
-        .0
-    });
+    let handle = crate::test_support::window(cx, Some(size(px(650.), px(650.))), |_, cx| {
+        cx.new(|_| gpui_kit::Empty)
+    })
+    .0;
     cx.update_window(handle, |_, window, cx| {
         window.activate_window();
         window.open_dialog(cx, |dialog, _, _| dialog.title("Existing dialog"));
@@ -124,11 +109,8 @@ fn prepared_restart_can_be_cancelled_and_unlocks_workspaces_before_quit(cx: &mut
         cx.set_global(Updates(state.clone()));
         state
     });
-    let (handle, workspace) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| crate::views::workspace::Workspace::new(None, window, cx))
-        })
-        .unwrap()
+    let (handle, workspace) = crate::test_support::window(cx, None, |window, cx| {
+        cx.new(|cx| crate::views::workspace::Workspace::new(None, window, cx))
     });
     cx.update(|cx| {
         cx.global_mut::<crate::app::OpenWorkspaces>()
@@ -199,22 +181,8 @@ fn update_dialog_cancels_download_and_prevents_install_without_verified_payload(
         cancel: Some(token.clone()),
         ..Default::default()
     });
-    let (handle, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(650.), px(650.)),
-                    cx,
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| {
-                cx.new(|cx| crate::views::software_update::SoftwareUpdate::new(model.clone(), cx))
-            },
-        )
-        .unwrap()
+    let (handle, _) = crate::test_support::window(cx, Some(size(px(650.), px(650.))), |_, cx| {
+        cx.new(|cx| crate::views::software_update::SoftwareUpdate::new(model.clone(), cx))
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);

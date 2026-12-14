@@ -19,7 +19,7 @@
 当前工程状态：
 
 - 工作区目录和包名已统一为 `superfile-core`、`superfile-services`、`superfile-app`；可执行文件为 `superfile`。
-- 使用 crates.io 官方 `gpui-kit 0.7.1`、`gpui-base 0.7.1` 和匹配的 GPUI 版本，已移除 `vendor` 和本地框架补丁。
+- 通过 crates.io 的 `gpui-kit 1.0.0` 引入 `gpui 0.3.0` 和 `gpui-base 1.0.0`，不使用 `vendor` 或本地框架补丁。
 - 已移除 Swift/AppKit 阅读器、Wry/Tao/WebView 图表入口、原更新器和远程遥测传输。
 - HTML 使用通用 TextView；菜单使用 PopupMenu；Markdown 任务复选框和图片详情通过公开插件接口实现；查找选项与正则替换由应用独立实现。
 - 已接入 DOCX/PPTX/ODT 文本阅读、XLSX 只读表格、Rust 图片/SVG 解码和按页 PDF 图像阅读。
