@@ -177,7 +177,7 @@ pub fn parse_format_cancellable(
                 result => result?,
             };
             if format == "json5" {
-                json5::Deserializer::from_str(text)?;
+                json5::from_str::<serde::de::IgnoredAny>(text)?;
             }
             let mut nodes = TreeBuilder::new(pool);
             add_syntax("$", &syntax, None, &mut nodes, cancel, bom_len)?;
@@ -307,7 +307,7 @@ pub fn validate_scalar(text: &str, format: &str) -> Result<()> {
     // Scanning before parsing bounds nested input, including pasted containers.
     let _reservation = reserve_syntax(text, &Cancellation::default(), crate::resources::pool())?;
     if format == "json5" {
-        json5::Deserializer::from_str(text)?;
+        json5::from_str::<serde::de::IgnoredAny>(text)?;
     }
     let node = value_syntax(text, format)?.context("Expected a JSON value")?;
     ensure!(
@@ -497,7 +497,12 @@ pub fn format_source(text: &str, path: &Path, cancel: &Cancellation) -> Result<S
             TrailingCommaKind::Never
         })
         .build();
-    let result = dprint_plugin_json::format_text(path, &format_input, &configuration)?;
+    let result = dprint_plugin_json::format_text(
+        path,
+        &format_input,
+        &configuration,
+        &dprint_plugin_json::FormatMemory::new(),
+    )?;
     cancel.check()?;
     let formatted = result.unwrap_or_else(|| format_input.into_owned());
     let formatted = if adjust_layout {

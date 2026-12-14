@@ -78,7 +78,7 @@ pub fn read_cancellable(path: &Path, cancel: &crate::work::Cancellation) -> Resu
     cancel.check()?;
     Ok(MindMap {
         path: std::path::absolute(path)?,
-        fingerprint: format!("{:x}", Sha256::digest(&bytes)),
+        fingerprint: hex::encode(Sha256::digest(&bytes)),
         sheets: sheets(value).context(ReadStage("structure"))?,
     })
 }

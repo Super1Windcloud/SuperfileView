@@ -77,7 +77,7 @@ fn diagram_cache_fingerprint() {
         digest.update(bytes);
     }
     println!(
-        "cargo:rustc-env=SUPERFILE_DIAGRAM_CACHE_FINGERPRINT={:x}",
-        digest.finalize()
+        "cargo:rustc-env=SUPERFILE_DIAGRAM_CACHE_FINGERPRINT={}",
+        hex::encode(digest.finalize())
     );
 }

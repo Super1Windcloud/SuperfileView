@@ -78,7 +78,6 @@ pub fn raster_scene(
     remaining: u64,
 ) -> Result<(Vec<u8>, u64)> {
     let options = resvg::usvg::Options {
-        fontdb: crate::inline_images::svg_fontdb().clone(),
         style_sheet: palette.map(|p| {
             let paper = ReaderPalette::hex(p.paper);
             let ink = ReaderPalette::hex(p.ink);
@@ -88,7 +87,7 @@ pub fn raster_scene(
         }),
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_str(svg, &options)?;
+    let tree = resvg::usvg::Tree::from_str(svg, &options, &crate::inline_images::svg_resolvers())?;
     let size = tree.size();
     let scale =
         (crate::limits::IMAGE_PREVIEW_EDGE as f32 / size.width().max(size.height())).min(1.);

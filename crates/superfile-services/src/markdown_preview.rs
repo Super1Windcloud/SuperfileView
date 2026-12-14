@@ -505,7 +505,6 @@ pub fn render_batch(
         reader_limits::DIAGRAM_STARTUP_SECONDS
             + requests.len() as u64 * reader_limits::DIAGRAM_BLOCK_SECONDS,
     );
-    let fonts = crate::inline_images::svg_fontdb();
     let mut completed = HashSet::new();
     let mut timed_out = false;
     loop {
@@ -576,7 +575,7 @@ pub fn render_batch(
                     }
                     _ => None,
                 };
-                rasterize(svg, fonts.clone(), baseline, edge, ink)
+                rasterize(svg, baseline, edge, ink)
                     .and_then(|image| {
                         bytes_used += image.png.len();
                         pixels_used += u64::from(image.width) * u64::from(image.height) * 4;
@@ -615,7 +614,6 @@ pub fn render_batch(
 
 fn rasterize(
     svg: &str,
-    fonts: Arc<resvg::usvg::fontdb::Database>,
     baseline: Option<f64>,
     edge: u32,
     palette: Option<superfile_core::reader_palette::ReaderPalette>,
@@ -624,11 +622,11 @@ fn rasterize(
         svg.len() <= reader_limits::DIAGRAM_SVG_BYTES,
         "SVG exceeds the preview size limit"
     );
-    let options = resvg::usvg::Options {
-        fontdb: fonts,
-        ..Default::default()
-    };
-    let tree = resvg::usvg::Tree::from_str(svg, &options)?;
+    let tree = resvg::usvg::Tree::from_str(
+        svg,
+        &Default::default(),
+        &crate::inline_images::svg_resolvers(),
+    )?;
     let size = tree.size();
     let scale = (edge as f32 / size.width().max(size.height()))
         .min(reader_limits::DIAGRAM_MAX_UPSCALE as f32);

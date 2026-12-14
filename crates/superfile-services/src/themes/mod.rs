@@ -78,7 +78,7 @@ pub struct CommunityTheme {
 impl CommunityTheme {
     pub fn id(&self) -> String {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(self.repo.as_bytes()))
+        hex::encode(Sha256::digest(self.repo.as_bytes()))
     }
     pub fn validate(&self) -> Result<()> {
         let parts = self.repo.split('/').collect::<Vec<_>>();

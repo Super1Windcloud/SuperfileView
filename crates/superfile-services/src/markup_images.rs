@@ -6,7 +6,6 @@ use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use std::{
     collections::{HashMap, HashSet},
     process::{Command, Stdio},
-    sync::{Arc, OnceLock},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -103,14 +102,14 @@ pub fn picture_sources(text: &str, html: bool) -> HashMap<String, PictureSources
     result
 }
 fn is_tag(node: &Handle, tag: &str) -> bool {
-    matches!(&node.data, NodeData::Element { name, .. } if name.local.as_ref() == tag)
+    matches!(&node.data, NodeData::Element { name, .. } if name.local.as_str() == tag)
 }
 fn attr(node: &Handle, key: &str) -> Option<String> {
     if let NodeData::Element { attrs, .. } = &node.data {
         attrs
             .borrow()
             .iter()
-            .find(|a| a.name.local.as_ref() == key)
+            .find(|a| a.name.local.as_str() == key)
             .map(|a| a.value.to_string())
     } else {
         None
@@ -339,21 +338,12 @@ fn prepare_image(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(image.png)
 }
 fn svg_png(bytes: &[u8]) -> Result<Vec<u8>> {
-    static FONTS: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    let fonts = FONTS.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        Arc::new(db)
-    });
-    let mut options = resvg::usvg::Options {
-        fontdb: fonts.clone(),
-        ..Default::default()
-    };
+    let mut resolvers = crate::inline_images::svg_resolvers();
     // Remote SVG may contain data images, but may not read local files or fetch references.
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
     let embedded_budget = std::sync::atomic::AtomicU64::new(0);
     let decode_data = resvg::usvg::ImageHrefResolver::default_data_resolver();
-    options.image_href_resolver.resolve_data = Box::new(move |mime, data, options| {
+    resolvers.image_href.resolve_data = Box::new(move |mime, data, options, resolvers| {
         // Nested SVG and oversized embedded rasters must not bypass the canvas budget.
         if mime.contains("svg")
             || data.len() as u64 > reader_limits::REMOTE_IMAGE_SVG_EMBEDDED_BYTES
@@ -377,9 +367,9 @@ fn svg_png(bytes: &[u8]) -> Result<Vec<u8>> {
                 },
             )
             .ok()?;
-        decode_data(mime, data, options)
+        decode_data(mime, data, options, resolvers)
     });
-    let tree = resvg::usvg::Tree::from_data(bytes, &options)?;
+    let tree = resvg::usvg::Tree::from_data(bytes, &Default::default(), &resolvers)?;
     let scale = (reader_limits::IMAGE_PREVIEW_EDGE as f32
         / tree.size().width().max(tree.size().height()))
     .min(1.);

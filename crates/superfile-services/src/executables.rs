@@ -401,7 +401,7 @@ fn libraries<'a, R: object::read::ReadRef<'a>>(
             if let Some((dynamic, index)) = sections.dynamic(f.endian(), f.data())? {
                 let strings = sections.strings(f.endian(), f.data(), index)?;
                 for entry in dynamic.iter() {
-                    if entry.tag32(f.endian()) == Some(object::elf::DT_NEEDED) {
+                    if entry.tag(f.endian()) == object::elf::DT_NEEDED {
                         result.insert(short(
                             strings
                                 .get(

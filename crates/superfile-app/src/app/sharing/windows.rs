@@ -47,7 +47,7 @@ pub(crate) fn show((file, storage): (SharedFile, StorageFile), window: &Window) 
             let Some(item) = item.lock().ok().and_then(|mut item| item.take()) else {
                 return Ok(());
             };
-            let items: IIterable<IStorageItem> = vec![Some(item.resolve()?)].into();
+            let items = IIterable::<IStorageItem>::from_marshaled(vec![Some(item.resolve()?)])?;
             let data = args.ok()?.Request()?.Data()?;
             data.Properties()?.SetTitle(&title)?;
             data.SetStorageItemsReadOnly(&items)

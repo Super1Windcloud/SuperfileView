@@ -172,7 +172,10 @@ impl Library {
             .into_iter()
             .map(|theme| {
                 theme.validate()?;
-                let id = format!("local:{:x}", Sha256::digest(serde_json::to_vec(&theme)?));
+                let id = format!(
+                    "local:{}",
+                    hex::encode(Sha256::digest(serde_json::to_vec(&theme)?))
+                );
                 Ok((id, theme))
             })
             .collect::<Result<Vec<_>>>()?;

@@ -308,11 +308,11 @@ fn raster(bytes: &[u8], svg: bool) -> Result<Vec<u8>> {
         image.write_to(&mut png, image::ImageFormat::Png)?;
         return Ok(png.into_inner());
     }
-    let mut options = resvg::usvg::Options::default();
+    let mut resolvers = resvg::usvg::Resolvers::default();
     // Inline vector markup is sufficient. Do not read local or embedded image references.
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    options.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
-    let tree = resvg::usvg::Tree::from_data(bytes, &options)?;
+    resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
+    resolvers.image_href.resolve_data = Box::new(|_, _, _, _| None);
+    let tree = resvg::usvg::Tree::from_data(bytes, &Default::default(), &resolvers)?;
     let size = tree.size();
     let ratio = EDGE as f32 / size.width().max(size.height());
     let mut pixmap = resvg::tiny_skia::Pixmap::new(
@@ -529,7 +529,7 @@ fn existing(directory: &Path) -> Result<BTreeMap<String, u64>> {
 }
 
 fn theme_id(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn unpack(package: Package, id: String) -> Result<Theme> {

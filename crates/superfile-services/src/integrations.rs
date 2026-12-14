@@ -520,10 +520,7 @@ fn configure_inner(target: &Target, install: bool, preferences: bool) -> Result<
         )?;
     }
     if let Some(original) = &current {
-        let hash = format!(
-            "{:x}",
-            Sha256::digest(target.config.as_os_str().as_encoded_bytes())
-        );
+        let hash = hex::encode(Sha256::digest(target.config.as_os_str().as_encoded_bytes()));
         let backup_dir = directory.join("Backups").join(hash);
         fs::create_dir_all(&backup_dir)?;
         crate::platform::restrict_permissions(&backup_dir, 0o700)?;

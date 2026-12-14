@@ -267,7 +267,7 @@ fn read_structured(path: &Path, cancel: &crate::work::Cancellation) -> Result<Bo
         }
         hash.update(&buffer[..count]);
     }
-    let fingerprint = format!("ebook:{:x}", hash.finalize());
+    let fingerprint = format!("ebook:{}", hex::encode(hash.finalize()));
     let name = path
         .file_name()
         .and_then(|v| v.to_str())

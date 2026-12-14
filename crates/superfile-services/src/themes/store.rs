@@ -292,8 +292,8 @@ pub fn preview(entry: &CommunityTheme, cancel: &Cancellation) -> Result<PathBuf>
     let url = entry.resource_url(&entry.screenshot)?;
     use sha2::{Digest, Sha256};
     let cache = crate::platform::cache_directory()?.join(format!(
-        "themes/previews/{:x}.png",
-        Sha256::digest(url.as_str().as_bytes())
+        "themes/previews/{}.png",
+        hex::encode(Sha256::digest(url.as_str().as_bytes()))
     ));
     if cache.is_file() {
         return Ok(cache);
@@ -335,6 +335,14 @@ mod tests {
             legacy: false,
         }
     }
+    #[test]
+    fn installed_theme_ids_keep_their_lowercase_sha256_paths() {
+        assert_eq!(
+            entry().id(),
+            "65e817eec8cd71edae741f73b5aa07d98e8f79c623a5f05014f1a88f89fb089c"
+        );
+    }
+
     #[test]
     fn repository_and_paths_cannot_escape_download_or_storage_roots() {
         let mut item = entry();

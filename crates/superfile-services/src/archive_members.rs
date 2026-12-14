@@ -349,8 +349,8 @@ fn rar(input: Reader<File>, entries: &mut Members<'_>) -> Result<()> {
         .with_threads(1)
         .with_max_header_bytes(budget)
         .with_max_reader_workspace_bytes(budget)
-        .with_rar50_dictionary_size_limit(budget)
-        .with_rar50_buffered_decode_limit(crate::limits::ARCHIVE_BYTES);
+        .with_max_rar50_dictionary_bytes(budget)
+        .with_max_rar50_buffered_member_bytes(crate::limits::ARCHIVE_BYTES);
     let archive = rars::ArchiveReader::read_reader_with_options(input, options)?;
     for member in archive.members() {
         entries.cancel.check()?;

@@ -28,7 +28,7 @@ pub fn read_preview(path: &Path) -> Result<ImageDocument> {
     let svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"900\" height=\"700\" viewBox=\"0 0 900 700\"><rect width=\"900\" height=\"700\" class=\"paper\" fill=\"#f5f7fb\"/>{body}</svg>"
     );
-    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())?;
+    let tree = resvg::usvg::Tree::from_str(&svg, &Default::default(), &Default::default())?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(900, 700).context("Invalid preview size")?;
     resvg::render(
         &tree,

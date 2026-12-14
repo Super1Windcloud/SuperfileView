@@ -60,11 +60,11 @@ pub(crate) fn thumbnail_with_dimensions(
         && let Some(size) = crate::svg_preview::dimensions(path, cancel)?
     {
         let prepared = crate::svg_preview::prepare_image(path, cancel, false)?;
-        let options = resvg::usvg::Options {
-            fontdb: svg_fontdb().clone(),
-            ..Default::default()
-        };
-        let tree = resvg::usvg::Tree::from_data(&std::fs::read(prepared.path())?, &options)?;
+        let tree = resvg::usvg::Tree::from_data(
+            &std::fs::read(prepared.path())?,
+            &Default::default(),
+            &svg_resolvers(),
+        )?;
         let scale = (max_edge as f32 / (size.0 as f32).max(size.1 as f32)).min(1.);
         let width = (size.0 as f32 * scale).ceil().max(1.) as u32;
         let height = (size.1 as f32 * scale).ceil().max(1.) as u32;
@@ -276,14 +276,13 @@ fn extract_icns_png(bytes: &[u8]) -> Result<Vec<u8>> {
     anyhow::bail!("No decodable icon in ICNS")
 }
 
-pub(crate) fn svg_fontdb() -> &'static std::sync::Arc<resvg::usvg::fontdb::Database> {
-    static FONT_DB: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> =
-        std::sync::OnceLock::new();
-    FONT_DB.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        std::sync::Arc::new(db)
-    })
+pub(crate) fn svg_resolvers() -> resvg::usvg::Resolvers<'static> {
+    static FONTS: std::sync::LazyLock<resvg::usvg::FontdbResolver> =
+        std::sync::LazyLock::new(resvg::usvg::FontdbResolver::system);
+    resvg::usvg::Resolvers {
+        font: &*FONTS,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

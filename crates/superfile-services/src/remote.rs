@@ -201,7 +201,7 @@ pub fn workspace_id(connection: &str, roots: &[PathBuf]) -> String {
         hash.update([0]);
         hash.update(root.as_os_str().as_encoded_bytes());
     }
-    format!("ssh-workspace-{:x}", hash.finalize())
+    format!("ssh-workspace-{}", hex::encode(hash.finalize()))
 }
 pub fn is_remote_id(id: &str) -> bool {
     id.starts_with("ssh-workspace-")
@@ -522,6 +522,15 @@ impl Session {
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    #[test]
+    fn saved_ssh_workspace_ids_remain_stable() {
+        let roots = [PathBuf::from("/home/user"), PathBuf::from("/work")];
+        assert_eq!(
+            workspace_id("example", &roots),
+            "ssh-workspace-1ed0fc1f8bdfa8a5995c149f2a40342ed6f6198563d574fbd544f4cd7f5270b8"
+        );
+    }
 
     #[test]
     fn remote_paths_keep_posix_separators_and_stay_inside_the_cache() -> Result<()> {

@@ -87,7 +87,7 @@ impl FontFile {
             }
         }
         ensure!(!families.is_empty(), "The font has no family name");
-        let id = format!("{:x}", Sha256::digest(&bytes));
+        let id = hex::encode(Sha256::digest(&bytes));
         Ok(Self {
             bytes,
             families,

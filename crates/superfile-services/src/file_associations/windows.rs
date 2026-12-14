@@ -156,10 +156,7 @@ fn register_portable(executable: &Path) -> Result<String> {
     let identity = canonical
         .to_str()
         .context("Cannot register this executable path")?;
-    let digest = format!(
-        "{:x}",
-        Sha256::digest(identity.to_ascii_lowercase().as_bytes())
-    );
+    let digest = hex::encode(Sha256::digest(identity.to_ascii_lowercase().as_bytes()));
     let tag = &digest[..16];
     let name = format!("Superfile Portable {tag}");
     let prog_id = format!("Superfile.Portable.{tag}");

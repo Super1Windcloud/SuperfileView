@@ -25,90 +25,93 @@ harness = false
 test-support = []
 
 [dependencies]
-deckcraft-media = { git = "https://github.com/storytold/deckcraft", rev = "5b422e8dc5fb24558f90175475d68cdc03a29e19" }
-asciidoc-html5 = "=0.2.3"
-calamine = { version = "=0.38.0", features = ["chrono"] }
-lo_writer = "=0.5.6"
-lo_impress = "=0.5.3"
-office_oxide = { version = "=0.1.17", default-features = false }
-iwork = "=0.4.0"
-rtf-parser = "=0.5.0"
-macbinary = "=0.2.1"
-pdf-writer = "=0.15.0"
-skrifa = "=0.49.0"
+deckcraft-media = { git = "https://github.com/storytold/deckcraft", rev = "d989c4616d13f48e693c22ba17d4c3a63fc51cd2" }
+asciidoc-html5 = "0.2.3"
+calamine = { version = "0.40", features = ["chrono"] }
+lo_writer = "0.8"
+lo_impress = "0.8"
+office_oxide = { version = "0.1.17", default-features = false }
+iwork = "0.4.0"
+rtf-parser = "0.5.0"
+macbinary = "0.2.1"
+pdf-writer = "0.16"
+skrifa = "0.50"
 async-channel = "2"
 fastrand = "2"
-rodio = { version = "=0.22.2", default-features = false, features = ["playback", "symphonia-all"] }
-icns = { version = "=0.5.0", default-features = false, features = ["pngio", "jp2io"] }
-npyz = "=0.9.1"
-subtp = "=0.2.0"
-orgize = { version = "=0.9.0", default-features = false }
-gpui-updater-core = { version = "=0.4.4", default-features = false }
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all"] }
+icns = { version = "0.5.0", default-features = false, features = ["pngio", "jp2io"] }
+npyz = "0.9.1"
+subtp = "0.2.0"
+orgize = { version = "0.9.0", default-features = false }
+gpui-updater-core = { version = "0.4.4", default-features = false }
+# Keep the patched Hayro selected when crates.io publishes compatible releases.
 hayro = "=0.7.1"
-pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "b503b2e62dfeec5598f344e4e287d9c9cbdb34fa" }
-plist-parser = { package = "plist", version = "=1.10.4", default-features = false, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
+pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "b4486f9fa702095937ed5601f5e03940502fede4" }
+# The streaming API may change between minor releases.
+plist-parser = { package = "plist", version = "~1.10.5", default-features = false, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
 memmap2 = "0.9"
-dirs = "6"
+dirs = "7"
 open = "5"
 trash = "5"
 
-chrono = "=0.4.45"
-color = "=0.3.3"
-ureq = { version = "=3.5.0", default-features = false, features = ["rustls", "gzip"] }
-log = { version = "0.4", features = ["std"] }
+chrono = "0.4.45"
+color = "0.3.3"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "gzip"] }
+log = { workspace = true, features = ["std"] }
 superfile-core.workspace = true
 anyhow.workspace = true
 ignore = "0.4"
-regex = "1"
+regex.workspace = true
 memchr = "2"
-notify = "8.2"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "exr", "hdr", "qoi"] }
-gif = "=0.14.2"
-png = "=0.17.16"
-matroska-demuxer = "=0.8.1"
-mp4 = "=0.14.0"
-url = "2"
-resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+notify = "9"
+image = { workspace = true, features = ["jpeg", "gif", "webp", "bmp", "tiff", "ico", "exr", "hdr", "qoi"] }
+gif = "0.14.2"
+png = "0.18"
+matroska-demuxer = "0.8.1"
+mp4 = "0.14.0"
+url.workspace = true
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 
-tempfile = "3"
-serde_json = "1"
-toml_edit = { version = "=0.22.27", features = ["serde"] }
-serde_yaml_ng = "=0.10.0"
-sha2 = "0.10"
-markdown = "=1.0.0"
+tempfile.workspace = true
+serde_json.workspace = true
+toml_edit = { version = "0.25", features = ["serde"] }
+serde_yaml_ng = "0.10.0"
+hex.workspace = true
+sha2.workspace = true
+markdown = "1.0.0"
 csv = "1"
 sys-locale = "0.3"
-zip = { version = "9.7.0", default-features = false, features = ["deflate-flate2", "deflate-zopfli"] }
+zip.workspace = true
 tar = "0.4"
 flate2 = "1"
-crc32fast = "=1.5.2"
+crc32fast = "1.5.2"
 bzip2 = "0.6"
 xz2 = "0.1"
-zstd = { version = "0.13", default-features = false }
-lz4_flex = "0.11"
+zstd = { version = "0.14", default-features = false }
+lz4_flex = "0.14"
 quick-xml = "0.42"
-object = { version = "=0.37.3", default-features = false, features = ["read", "std"] }
-html5ever = "=0.27.0"
-markup5ever_rcdom = "=0.3.0"
-json5 = "0.4"
-jsonc-parser = "=0.34.0"
-dprint-plugin-json = "=0.26.0"
-base64 = "0.22"
-serde = { version = "1", features = ["derive"] }
+object = { version = "0.41", default-features = false, features = ["read", "std"] }
+html5ever = "0.40"
+markup5ever_rcdom = "0.40"
+json5 = "1"
+jsonc-parser = "0.34.0"
+dprint-plugin-json = "0.28"
+base64 = "0.23"
+serde.workspace = true
 roxmltree = "0.21"
 encoding_rs = "0.8"
-rusqlite = { version = "=0.41.0", default-features = false, features = ["hooks", "bundled", "fallible_uint"] }
+rusqlite = { workspace = true, features = ["hooks", "bundled", "fallible_uint"] }
 
-cab = "=0.6.0"
-cpio = "=0.4.2"
-delharc = "=0.8.0"
-lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std", "lzip"] }
-newtua-lzw-z = "=0.1.0"
-hadris-iso = { version = "=2.5.0", default-features = false, features = ["std", "sync", "joliet"] }
-rars = { version = "=0.13.0", default-features = false }
-sevenz-rust2 = { version = "=0.25.0", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
+cab = "0.6.0"
+cpio = "0.4.2"
+delharc = "0.8.0"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "lzip"] }
+newtua-lzw-z = "0.1.0"
+hadris-iso = { version = "2.5.0", default-features = false, features = ["std", "sync", "joliet"] }
+rars = { version = "0.13.3", default-features = false }
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
 ec4rs = "1.2.0"
-diffy = "0.4"
+diffy = "0.5"
 
 # Unsafe is confined to snapshot mapping and native association APIs.
 [lints.rust]
@@ -119,21 +122,22 @@ dbg_macro = "deny"
 todo = "deny"
 
 [dev-dependencies]
-ar = "=0.9.0"
+ar = "0.9.0"
 
 [build-dependencies]
-sha2 = "0.10"
+hex.workspace = true
+sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.190"
+libc = "0.2.190"
 
 [target.'cfg(windows)'.dependencies]
-junction = { version = "=2.1.0", default-features = false }
+junction = { version = "2.1.0", default-features = false }
 percent-encoding = "2"
 winapi-util = "0.1"
-windows-registry = "=0.6.1"
-windows = { version = "=0.61.3", default-features = false, features = ["Win32_UI_Shell", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-registry = "0.101"
+windows = { workspace = true, features = ["Win32_UI_Shell", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libloading = "=0.8.9"
-xattr = "=1.6.1"
+libloading = "0.9"
+xattr = "1.7"
