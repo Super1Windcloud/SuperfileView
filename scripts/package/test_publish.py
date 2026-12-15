@@ -30,6 +30,23 @@ class LocalRepository(publish.Repository):
 
 
 class PublishTest(unittest.TestCase):
+    def test_release_tests_get_a_private_profile(self):
+        profiles = []
+
+        def run(command, **kwargs):
+            if command[:2] == ["cargo", "test"]:
+                env = kwargs["env"]
+                data, cache = Path(env["SUPERFILE_DATA_DIR"]), Path(env["SUPERFILE_CACHE_DIR"])
+                self.assertTrue(data.is_absolute() and data.parent.is_dir())
+                self.assertEqual(data.parent, cache.parent)
+                self.assertNotEqual(data, cache)
+                profiles.append(data.parent)
+
+        with patch.object(publish.subprocess, "run", side_effect=run):
+            publish.run_checks(release.ROOT)
+        self.assertEqual(len(profiles), 1)
+        self.assertFalse(profiles[0].exists())
+
     def test_failed_workflow_requires_a_rerun_or_a_new_tag(self):
         run = {
             "head_sha": "abc", "head_branch": "v1.2.3", "status": "completed",

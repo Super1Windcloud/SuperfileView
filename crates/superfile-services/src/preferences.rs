@@ -653,13 +653,27 @@ pub fn workspace_sessions() -> Result<BTreeMap<String, superfile_core::session::
 pub fn save_workspace_sessions(
     sessions: &BTreeMap<String, superfile_core::session::WorkspaceSession>,
 ) -> Result<()> {
-    save_groups(
-        "workspace",
-        &sessions
-            .iter()
-            .map(|(id, s)| (id.clone(), vec![s.clone()]))
-            .collect(),
-    )
+    save_groups("workspace", &workspace_groups(sessions))
+}
+fn workspace_groups(
+    sessions: &BTreeMap<String, superfile_core::session::WorkspaceSession>,
+) -> BTreeMap<String, Vec<superfile_core::session::WorkspaceSession>> {
+    sessions
+        .iter()
+        .map(|(id, s)| (id.clone(), vec![s.clone()]))
+        .collect()
+}
+/// Rewrite both snapshots together before replacing the running application.
+pub fn save_update_sessions(
+    sessions: &BTreeMap<String, superfile_core::session::WorkspaceSession>,
+    windows: &BTreeMap<String, Vec<superfile_core::session::WorkspaceSession>>,
+) -> Result<()> {
+    let mut db = storage::open()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    storage::sessions::save(&tx, "workspace", &workspace_groups(sessions))?;
+    storage::sessions::save(&tx, "window", windows)?;
+    tx.commit()?;
+    Ok(())
 }
 pub fn window_sessions() -> Result<BTreeMap<String, Vec<superfile_core::session::WorkspaceSession>>>
 {

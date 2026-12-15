@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 mod migration;
@@ -12,9 +13,30 @@ pub(crate) mod sessions;
 const DATABASE_NAME: &str = "superfile.sqlite3";
 const SCHEMA_VERSION: i64 = 3;
 
-pub fn initialize() -> Result<()> {
-    let directory = crate::preferences::directory()?;
-    initialize_at(&directory)
+// Never infer permission to use the desktop database from HOME or the environment.
+// Only the primary instance can select a profile, after successful preflight.
+static PROFILE: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn initialize(instance: &crate::instance::Instance) -> Result<()> {
+    let directory = instance
+        .directory()
+        .parent()
+        .context("Missing profile directory")?;
+    if PROFILE.get().is_none() {
+        initialize_at(directory)?;
+    }
+    ensure!(
+        PROFILE.get_or_init(|| directory.to_owned()) == directory,
+        "A different Superfile profile is active"
+    );
+    Ok(())
+}
+
+pub(crate) fn profile_directory() -> Result<&'static Path> {
+    PROFILE
+        .get()
+        .map(PathBuf::as_path)
+        .context("No active Superfile profile")
 }
 
 // Called only by the desktop instance owner, before opening any live SQLite
@@ -67,7 +89,16 @@ fn preflight(directory: &Path) -> Result<()> {
     Ok(())
 }
 pub(crate) fn open() -> Result<Connection> {
-    open_at(&crate::preferences::directory()?)
+    // GPUI tests run service code on worker threads without a desktop instance.
+    // Give each operation a disposable store. Persistence tests use open_at explicitly.
+    #[cfg(any(test, feature = "test-support"))]
+    if PROFILE.get().is_none() {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        db.execute_batch(include_str!("storage/schema.sql"))?;
+        return Ok(db);
+    }
+    open_at(profile_directory()?)
 }
 pub(crate) fn open_at(directory: &Path) -> Result<Connection> {
     std::fs::create_dir_all(directory)?;

@@ -456,8 +456,25 @@ impl State {
             for write in writes {
                 write.await;
             }
+            // Ordinary saves skip unchanged in-memory state and log write failures.
+            // Require a fresh, committed snapshot before replacing the executable.
+            let (sessions, windows) = cx.update(|cx| {
+                let saved = cx.global::<super::workspace_sessions::SavedWorkspaces>();
+                (saved.sessions.clone(), saved.windows.clone())
+            });
+            let checkpoint = cx
+                .background_executor()
+                .spawn(async move {
+                    superfile_services::preferences::save_update_sessions(&sessions, &windows)
+                })
+                .await;
             let Some(staged) = view
                 .update(cx, |view, cx| {
+                    if let Err(error) = checkpoint {
+                        log::error!("Cannot save sessions before update: {error:#}");
+                        view.message = Some(format!("{error:#}"));
+                        view.cancel_install = true;
+                    }
                     if view.cancel_install {
                         view.phase = if view.installed.is_some() {
                             Phase::Installed

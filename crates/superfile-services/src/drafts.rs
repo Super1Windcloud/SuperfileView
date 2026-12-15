@@ -107,8 +107,7 @@ impl Worker {
         result
     }
     fn run_inner(&self) -> Result<()> {
-        let root = crate::preferences::directory()?;
-        self.run_at(&root)
+        self.run_at(crate::storage::profile_directory()?)
     }
     fn run_at(&self, root: &Path) -> Result<()> {
         let locks = root.join("DraftLocks");

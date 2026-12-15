@@ -450,7 +450,7 @@ pub fn run() -> Result<()> {
         return Ok(());
     };
     superfile_services::diagnostics::initialize()?;
-    if let Err(error) = superfile_services::storage::initialize() {
+    if let Err(error) = superfile_services::storage::initialize(&instance) {
         log::error!("Cannot initialize application data: {error:#}");
         return startup_recovery::run(instance, urls, format!("{error:#}"));
     }

@@ -2,7 +2,7 @@ use gpui_kit::{
     component::{ActiveTheme, Disableable, button::Button, h_flex, v_flex},
     *,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use superfile_services::{instance::Instance, locale::tr};
 
 pub(super) fn run(instance: Instance, urls: Vec<String>, error: String) -> anyhow::Result<()> {
@@ -26,7 +26,7 @@ pub(super) fn run(instance: Instance, urls: Vec<String>, error: String) -> anyho
         let created = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title("Superfile");
             cx.new(|_| Recovery {
-                _instance: instance,
+                instance: Arc::new(instance),
                 urls,
                 directory,
                 executable,
@@ -47,7 +47,7 @@ pub(super) fn run(instance: Instance, urls: Vec<String>, error: String) -> anyho
 }
 
 struct Recovery {
-    _instance: Instance,
+    instance: Arc<Instance>,
     urls: Vec<String>,
     directory: PathBuf,
     executable: PathBuf,
@@ -60,9 +60,10 @@ impl Recovery {
         if self.check.is_some() {
             return;
         }
+        let instance = self.instance.clone();
         let work = cx
             .background_executor()
-            .spawn(async { superfile_services::storage::initialize() });
+            .spawn(async move { superfile_services::storage::initialize(&instance) });
         self.check = Some(cx.spawn(async move |view, cx| {
             let result = work.await;
             let _ = view.update(cx, |view, cx| {

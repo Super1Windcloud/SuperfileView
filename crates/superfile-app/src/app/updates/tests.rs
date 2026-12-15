@@ -84,6 +84,50 @@ fn downloaded_update_waits_for_existing_dialog_and_can_be_deferred(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn failed_session_checkpoint_keeps_the_installed_update_and_window_open(cx: &mut TestAppContext) {
+    let model = cx.update(|cx| {
+        cx.set_global(crate::app::OpenWorkspaces::default());
+        cx.set_global(crate::app::QuitSession::default());
+        let invalid = superfile_core::session::WorkspaceSession {
+            active: Some(0),
+            ..Default::default()
+        };
+        cx.set_global(crate::app::workspace_sessions::SavedWorkspaces {
+            sessions: Default::default(),
+            windows: std::collections::BTreeMap::from([("empty".into(), vec![invalid])]),
+            write: None,
+            window_write: None,
+            restoring: false,
+        });
+        let model = cx.new(|_| State {
+            phase: Phase::Installed,
+            installed: Some(super::Installed {
+                executable: "/fixture/superfile".into(),
+                backup: "/fixture/backup".into(),
+            }),
+            ..Default::default()
+        });
+        model.update(cx, |state, cx| state.install(cx));
+        model
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let state = model.read(cx);
+        assert_eq!(state.phase, Phase::Installed);
+        assert!(state.installed.is_some());
+        assert!(state.restart.is_none());
+        assert!(
+            state
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("Invalid active session tab")
+        );
+        assert!(!cx.global::<crate::app::QuitSession>().0);
+    });
+}
+
+#[gpui_kit::test]
 fn prepared_restart_can_be_cancelled_and_unlocks_workspaces_before_quit(cx: &mut TestAppContext) {
     let model = cx.update(|cx| {
         gpui_kit::init(cx);

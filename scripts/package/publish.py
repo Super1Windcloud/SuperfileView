@@ -157,7 +157,14 @@ def run_checks(root):
         [sys.executable, "-m", "unittest", "discover", "-s", "scripts/package", "-p", "test_*.py"],
     ]:
         say(f"Running {' '.join(command)}")
-        subprocess.run(command, cwd=root, check=True)
+        if command[:2] == ["cargo", "test"]:
+            # Keep test binaries and their children away from the running desktop profile.
+            with tempfile.TemporaryDirectory(prefix="superfile-checks-") as directory:
+                env = dict(os.environ, SUPERFILE_DATA_DIR=str(Path(directory) / "data"),
+                           SUPERFILE_CACHE_DIR=str(Path(directory) / "cache"))
+                subprocess.run(command, cwd=root, env=env, check=True)
+        else:
+            subprocess.run(command, cwd=root, check=True)
 
 
 def publish_tag(source, tag):
