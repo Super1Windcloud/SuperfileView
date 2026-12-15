@@ -14,6 +14,11 @@ from release import ROOT, RELEASE_PLATFORMS, assets, generate_manifest, prepare,
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_release_uses_stable_rust_without_a_version_override(self):
+        workflow = (ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
+        self.assertIn('uses: dtolnay/rust-toolchain@stable', workflow)
+        self.assertNotRegex(workflow, r'(?m)^\s*toolchain:')
+
     def test_release_matrix_matches_manifest_and_preserves_manual_intel_packaging(self):
         workflow = (ROOT / '.github/workflows/build.yml').read_text(encoding='utf-8')
         matrix = re.findall(r'^\s+platform_name:\s+([a-z0-9_-]+)\s*$', workflow, re.M)

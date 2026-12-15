@@ -30,6 +30,18 @@ class LocalRepository(publish.Repository):
 
 
 class PublishTest(unittest.TestCase):
+    def test_failed_workflow_requires_a_rerun_or_a_new_tag(self):
+        run = {
+            "head_sha": "abc", "head_branch": "v1.2.3", "status": "completed",
+            "conclusion": "failure", "html_url": "https://example.com/runs/1",
+        }
+        with patch.object(publish, "read_json", return_value={"workflow_runs": [run]}):
+            with self.assertRaises(publish.WorkflowFailed) as failure:
+                publish.wait_for_actions("v1.2.3", "abc", time.monotonic() + 10)
+        self.assertIn("rerun the failed jobs", str(failure.exception))
+        self.assertIn("just publish-resume v1.2.3", str(failure.exception))
+        self.assertIn("publish a new tag", str(failure.exception))
+
     def test_version_order_and_stable_tag_selection(self):
         latest = publish.latest_stable_tag([
             "refs/tags/v0.0.9", "refs/tags/v0.0.10", "refs/tags/v0.1.0-rc.1",

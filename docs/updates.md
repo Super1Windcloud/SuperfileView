@@ -22,7 +22,9 @@ Windows x64 的标准 Scoop 便携安装支持“重启并更新”：新归档�
 
 ## 发布契约
 
-标签构建固定使用 Rust 1.99.1，在 GitHub Actions 有匹配条目时恢复构建缓存。标签发布不运行工作区测试、Clippy、格式和仓库审查任务；这些检查由开发验证执行。自动发布和更新清单采用三个目标；macOS Intel 仍可手动构建、打包。v0.0.4 已启动的流程保留其原有四目标配置，新的矩阵从后续标签生效。
+标签构建使用 Rust stable，按标签中的 `Cargo.lock` 和 `--locked` 构建，在 GitHub Actions 有匹配条目时恢复构建缓存。标签发布不运行工作区测试、Clippy、格式和仓库审查任务；这些检查由开发验证执行。自动发布和更新清单采用三个目标；macOS Intel 仍可手动构建、打包。v0.0.4 已启动的流程保留其原有四目标配置，新的矩阵从后续标签生效。
+
+若工作流因临时故障失败，可在 GitHub Actions 重跑失败的任务，再用 `just publish-resume vX.Y.Z` 继续等待、校验和同步。该命令不会重跑已有标签的工作流。如果需要修改代码、依赖或工作流，请提交修复后用 `just publish` 发布新版本。
 
 推送版本标签后，工作流校验标签后，完成 Windows x64、Linux x64、macOS ARM64 的 Release 编译和打包，校验 6 个安装包/便携归档，再生成 `SHA256SUMS.txt` 和 `latest.json`，共上传 8 个附件。Manifest 含版本、标签、发布时间、发布页面，以及三个更新归档的 OS、架构、格式、字节数和 SHA-256。Windows 更新选择 `.zip`，Linux/macOS 选择 `.tar.gz`；原有 NSIS、DEB、DMG 安装包仍正常发布。
 

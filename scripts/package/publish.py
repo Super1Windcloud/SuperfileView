@@ -35,6 +35,10 @@ MANIFEST = "bucket/superfile.json"
 VERSION_FILES = ("Cargo.toml", "Cargo.lock")
 
 
+class WorkflowFailed(ValueError):
+    """An existing tag's workflow finished without publishing successfully."""
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -241,7 +245,13 @@ def wait_for_actions(tag, commit, deadline):
             say(f"{tag}: {status}" + (f" ({run['html_url']})" if run else ""))
             last = status
         if run and status == "completed":
-            require(run["conclusion"] == "success", f"Release workflow {run['conclusion']}: {run['html_url']}")
+            if run["conclusion"] != "success":
+                raise WorkflowFailed(
+                    f"Release workflow {run['conclusion']}: {run['html_url']}\n"
+                    "For a transient failure, rerun the failed jobs in GitHub Actions before using "
+                    f"just publish-resume {tag}.\n"
+                    "If a fix requires a new commit, publish a new tag with just publish."
+                )
             return run["html_url"]
         time.sleep(min(60, max(0, deadline - time.monotonic())))
     raise ValueError(f"Timed out waiting for the {tag} workflow")
@@ -467,7 +477,7 @@ def main():
         say(f"Published {RELEASES}/tag/{tag}\nActions: {run_url}")
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         print(f"Release stopped: {error}", file=sys.stderr)
-        if tag and args.command != "plan":
+        if tag and args.command != "plan" and not isinstance(error, WorkflowFailed):
             print(f"For an existing tag, continue with: just publish-resume {tag}", file=sys.stderr)
         return 1
 
