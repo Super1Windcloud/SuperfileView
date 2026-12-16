@@ -78,43 +78,74 @@ impl Reader {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // Keep the live editor, selection and undo history when adopting a path.
-        let current = self.editor().unwrap().read(cx).value().to_string();
-        let mut reader = Self::new(
-            Document {
-                format: Default::default(),
-                kind: DocumentKind::from_path(&path),
-                path,
-                text: current,
-            },
-            window,
-            cx,
-        );
-        std::mem::swap(&mut self.renderer, &mut reader.renderer);
-        let old_source = match reader.renderer {
-            Renderer::Source(source) => Some(source),
-            Renderer::Markup(markup) => Some(markup.source),
-            _ => None,
+        self.title = path.display().to_string().into();
+        self.document.path = path.clone();
+        self.document.draft_directory = None;
+        self.document.text_mode = None;
+        self.rebind_text(&path, window, cx);
+        self.mark_saved(saved, cx);
+    }
+
+    pub(crate) fn set_text_mode(
+        &mut self,
+        extension: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.source().is_none() {
+            return;
+        }
+        let mut path = if let Some(directory) = &self.document.draft_directory {
+            // Use the intended directory for relative links, never the synthetic tab ID.
+            let name = std::path::Path::new(self.title.as_ref())
+                .file_name()
+                .unwrap_or_default();
+            let path = directory.join(name);
+            if path.is_absolute() {
+                path
+            } else if let Ok(home) = superfile_services::platform::home() {
+                home.join(name)
+            } else {
+                return;
+            }
+        } else if let Some(session) = &self.document.remote {
+            let Ok(path) = session.cache_path(&self.document.path) else {
+                return;
+            };
+            path
+        } else {
+            self.document.path.clone()
         };
-        if let Some(source) = old_source {
-            match &mut self.renderer {
-                Renderer::Source(target) => *target = source,
-                Renderer::Markup(target) => target.source = source,
-                _ => unreachable!("text document has a source editor"),
+        if let Some(extension) = extension {
+            if self.document.draft_directory.is_none() {
+                // Named config files can have a dialect that overrides their extension.
+                path.set_file_name("document");
+            } else if path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.ends_with(".vega") || s.ends_with(".openapi"))
+                && path.extension().is_some_and(|s| s == "json")
+            {
+                path.set_extension("");
+            }
+            path.set_extension(extension);
+            if self.document.draft_directory.is_some() {
+                self.title = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+                    .into();
             }
         }
-        self.document.path = reader.document.path;
-        self.title = reader.title;
-        self.projection = reader.projection;
-        self.structured_controls = TextPresentation::for_path(&self.document.path)
-            .structured
-            .then(|| {
-                cx.new(|_| json_format::JsonFormat::new(self.document.path.clone(), self.editor()))
-            });
-        self.bind_json_menu(cx);
-        self.document.draft_directory = None;
+        self.document.text_mode = extension;
+        self.rebind_text(&path, window, cx);
+        self.document.advance_revision();
+    }
+
+    fn rebind_text(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut App) {
         if let Some(editor) = self.editor() {
-            let language = source::language(&self.document.path);
+            let language = source::language(path);
             editor.update(cx, |editor, cx| {
                 if lexical::supports(language) {
                     editor.set_highlighter_factory(
@@ -125,8 +156,14 @@ impl Reader {
                 editor.set_highlighter(language, cx);
             });
         }
+        self.bind_text_views(path, DocumentKind::from_path(path), window, cx);
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".openapi.json"))
+        {
+            self.projection = Some(Projection::openapi(path.to_owned(), cx));
+        }
         self.set_preview(false, cx);
-        self.mark_saved(saved, cx);
     }
     pub fn editor(&self) -> Option<Entity<gpui_kit::component::input::EditorState>> {
         self.document
@@ -327,6 +364,58 @@ mod editing_tests {
             );
         });
     }
+    #[gpui_kit::test]
+    fn draft_projections_follow_live_text_and_keep_the_same_editor(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, view) = open(cx, |window, cx| {
+            let mut reader = Reader::untitled(dir.path().to_owned(), window, cx);
+            reader.title = "restored.md".into();
+            reader.restore_draft_text("# 标题".into(), window, cx);
+            reader.set_text_mode(None, window, cx);
+            reader
+        });
+        let editor = cx.update(|cx| view.read(cx).0.editor().unwrap());
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let reader = &mut view.0;
+                assert!(reader.can_preview() && reader.is_dirty());
+                let page = reader
+                    .share_source(cx)
+                    .unwrap()
+                    .read_bytes(&Default::default())
+                    .unwrap();
+                assert_eq!(page.total, "# 标题".len() as u64);
+                assert!(page.source.is_generated() && page.source.binary);
+                assert!(page.text.contains("23 20 e6 a0 87"));
+                let original = reader.document.path.clone();
+                let key = reader.document.recovery_key.clone();
+                for ext in ["html", "vega.json", "csv", "tsv", "json", "txt"] {
+                    reader.set_text_mode(Some(ext), window, cx);
+                    assert_eq!(reader.can_preview(), ext != "txt");
+                    assert_eq!(reader.is_csv(), matches!(ext, "csv" | "tsv"));
+                    assert_eq!(reader.is_json(), ext == "json");
+                    assert_eq!(reader.title.as_ref(), format!("restored.{ext}"));
+                    assert!(reader.is_dirty());
+                    assert_eq!(reader.editor().unwrap(), editor);
+                    assert_eq!(reader.document.path, original);
+                    assert_eq!(reader.document.recovery_key, key);
+                    assert_eq!(editor.read(cx).value().as_ref(), "# 标题");
+                }
+                reader.set_text_mode(Some("json"), window, cx);
+                editor.update(cx, |e, cx| e.replace_all(r#"{"x":1}"#, window, cx));
+                let controls = reader.structured_controls.as_ref().unwrap().clone();
+                controls.update(cx, |v, cx| v.format(window, cx));
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(editor.read(cx).value().contains('\n'));
+            assert!(view.read(cx).0.is_dirty());
+            assert!(view.read(cx).0.document.draft_directory.is_some());
+        });
+    }
+
     #[gpui_kit::test]
     fn recovered_notes_are_dirty_and_keep_their_original_content(cx: &mut TestAppContext) {
         let (_, view) = open(cx, |window, cx| {

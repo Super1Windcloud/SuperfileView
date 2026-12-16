@@ -36,12 +36,13 @@ pub(super) struct MarkupReader {
 impl MarkupReader {
     pub fn new(
         path: &Path,
+        source: SourceReader,
         text: &str,
         format: superfile_services::documents::presentation::MarkupFormat,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let scroll = ScrollHandle::new();
+        let scroll = source.preview_scroll.clone();
         use superfile_services::documents::presentation::MarkupFormat;
         let html = format == MarkupFormat::Html
             || (format == MarkupFormat::Converted
@@ -92,14 +93,7 @@ impl MarkupReader {
             _diagram_subscription: diagram_subscription,
             _subscription: subscription,
             reveal_pending,
-            source: SourceReader::new(
-                text,
-                superfile_core::language_for_path(path),
-                false,
-                scroll.clone(),
-                window,
-                cx,
-            ),
+            source,
             state,
             scroll,
             pending_scroll: None,

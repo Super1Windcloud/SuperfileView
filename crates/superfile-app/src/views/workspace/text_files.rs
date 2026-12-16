@@ -12,13 +12,77 @@ use superfile_core::text_format::Encoding;
 use superfile_services::{files, locale::tr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DiskAction {
+enum TextAction {
+    EnableEditing,
+    SaveRemote,
+    SaveAs,
+    CompareOpen,
+    Mode(Option<&'static str>),
     Compare,
     Reload,
     Merge,
     Reopen(Encoding),
     Save(Encoding),
 }
+
+const TEXT_MODES: &[(&str, &str)] = &[
+    ("Plain Text", "txt"),
+    ("Markdown", "md"),
+    ("HTML", "html"),
+    ("JSON", "json"),
+    ("JSONC", "jsonc"),
+    ("JSON5", "json5"),
+    ("JSON Lines", "jsonl"),
+    ("CSV", "csv"),
+    ("TSV", "tsv"),
+    ("YAML", "yaml"),
+    ("TOML", "toml"),
+    ("XML", "xml"),
+    ("OpenAPI", "openapi.json"),
+    ("Jupyter", "ipynb"),
+    ("Vega", "vega.json"),
+    ("AsciiDoc", "adoc"),
+    ("Org", "org"),
+    ("reStructuredText", "rst"),
+    ("GPX", "gpx"),
+    ("KML", "kml"),
+    ("D2", "d2"),
+    ("Pikchr", "pikchr"),
+    ("SRT", "srt"),
+    ("WebVTT", "vtt"),
+    ("Astro", "astro"),
+    ("Bash", "sh"),
+    ("C", "c"),
+    ("C++", "cpp"),
+    ("C#", "cs"),
+    ("CMake", "cmake"),
+    ("CSS", "css"),
+    ("EJS", "ejs"),
+    ("Elixir", "ex"),
+    ("ERB", "erb"),
+    ("Go", "go"),
+    ("GraphQL", "graphql"),
+    ("INI", "ini"),
+    ("Java", "java"),
+    ("JavaScript", "js"),
+    ("Jinja", "jinja"),
+    ("Kotlin", "kt"),
+    ("Lua", "lua"),
+    ("Make", "mk"),
+    ("Nix", "nix"),
+    ("PHP", "php"),
+    ("Protobuf", "proto"),
+    ("Python", "py"),
+    ("Ruby", "rb"),
+    ("Rust", "rs"),
+    ("Scala", "scala"),
+    ("SQL", "sql"),
+    ("Svelte", "svelte"),
+    ("Swift", "swift"),
+    ("TypeScript", "ts"),
+    ("TSX", "tsx"),
+    ("Zig", "zig"),
+];
 
 const ENCODINGS: &[Encoding] = &[
     Encoding::Utf8,
@@ -47,229 +111,275 @@ impl Workspace {
             && reader.document.snapshot.saved_text().is_some()
             && let Some(editor) = reader.editor()
         {
-            self.save_draft(editor.entity_id(), window, cx);
+            self.save_draft(editor.entity_id(), None, window, cx);
         }
     }
 
     pub(super) fn text_file_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let reader = self.active_reader()?;
-        let source = reader.document.snapshot.saved_text().is_some() && reader.editor().is_some();
-        if let Some(remote) = &reader.document.remote {
-            if !source || reader.document.temporary {
-                return None;
-            }
-            let editing = reader.document.remote_editing;
-            let can_save = remote.supports_atomic_save();
-            let version = reader.document.version();
-            let weak = cx.weak_entity();
-            return Some(
-                Button::new("remote-text-actions")
-                    .small()
-                    .ghost()
-                    .w(px(28.))
-                    .h(px(28.))
-                    .icon(gpui_kit::assets::IconName::FileText)
-                    .tooltip(tr("Remote text file"))
-                    .accessibility_label(tr("Remote text file"))
-                    .disabled(self.is_saving() || self.editing_locked || self.picking)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        let view = weak.clone();
-                        if !editing {
-                            menu = menu.item(
-                                PopupMenuItem::new(tr("Enable Remote Editing")).on_click(
-                                    move |_, window, cx| {
-                                        let _ = view.update(cx, |v, cx| {
-                                            if v.is_saving()
-                                                || v.loading
-                                                || crate::app::workspace_editors_locked(cx)
-                                            {
-                                                return;
-                                            }
-                                            if let Some(reader) =
-                                                v.active.and_then(|i| v.tabs[i].as_reader_mut())
-                                                && reader.document.version() == version
-                                                && reader.document.remote.is_some()
-                                                && !reader.document.temporary
-                                            {
-                                                reader.document.remote_editing = true;
-                                                reader.set_user_readonly(false, false, cx);
-                                                reader.set_preview(false, cx);
-                                                reader.focus_source(window, cx);
-                                                v.observe_autosave(window, cx);
-                                                cx.notify();
-                                            }
-                                        });
-                                    },
-                                ),
-                            );
-                        } else {
-                            menu = menu.item(
-                                PopupMenuItem::new(tr("Save Remote File"))
-                                    .disabled(!can_save)
-                                    .on_click(move |_, window, cx| {
-                                        let _ = view.update(cx, |v, cx| {
-                                            if v.active_reader()
-                                                .is_some_and(|r| r.document.version() == version)
-                                            {
-                                                v.save_active(window, cx)
-                                            }
-                                        });
-                                    }),
-                            );
-                            if !can_save {
-                                menu = menu.item(
-                                    PopupMenuItem::new(tr("Atomic save unavailable"))
-                                        .disabled(true),
-                                );
-                            }
-                        }
-                        let view = weak.clone();
-                        menu.item(PopupMenuItem::new(tr("Save a Copy…")).on_click(
-                            move |_, window, cx| {
-                                let _ = view.update(cx, |v, cx| {
-                                    if v.active_reader()
-                                        .is_some_and(|r| r.document.version() == version)
-                                    {
-                                        v.save_active_copy(window, cx)
-                                    }
-                                });
-                            },
-                        ))
-                    })
-                    .into_any_element(),
-            );
-        }
-        if reader.document.remote.is_some()
-            || reader.document.draft_directory.is_some()
-            || reader.document.temporary
-            || !(source || reader.telemetry_kind() == "paged")
-        {
+        let doc = &reader.document;
+        let source = doc.snapshot.saved_text().is_some() && reader.editor().is_some();
+        let remote = doc.remote.is_some();
+        let draft = doc.draft_directory.is_some();
+        if doc.temporary || !(source || !remote && reader.telemetry_kind() == "paged") {
             return None;
         }
-        let enabled = !reader.document.user_readonly && source;
-        let path = reader.document.path.clone();
+        let editing = doc.remote_editing;
+        let writable = source
+            && !doc.user_readonly
+            && !doc.source_missing
+            && !doc.path_reload
+            && (!remote || editing);
+        let can_save = doc.remote.as_ref().is_none_or(|s| s.supports_atomic_save());
+        let version = doc.version();
+        let mode = doc.text_mode;
         let weak = cx.weak_entity();
-        Some(
-            Button::new("text-file-actions")
-                .small()
-                .ghost()
-                .w(px(28.))
-                .h(px(28.))
-                .icon(gpui_kit::assets::IconName::FileText)
-                .tooltip(tr("Text file actions"))
-                .accessibility_label(tr("Text file actions"))
-                .disabled(self.is_saving() || self.picking || self.editing_locked)
-                .dropdown_menu(move |mut menu, window, cx| {
-                    let weak = weak.clone();
-                    let path = path.clone();
-                    let item = move |label: String, action: DiskAction| {
-                        let view = weak.clone();
-                        let path = path.clone();
-                        PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                            let _ = view.update(cx, |view, cx| {
-                                if view
-                                    .active_reader()
-                                    .is_some_and(|r| r.document.path == path)
-                                {
-                                    view.disk_action(action, window, cx);
-                                }
-                            });
-                        })
-                    };
-                    let reopen = item.clone();
-                    menu = menu.submenu(
-                        tr("Reopen with Encoding"),
-                        window,
-                        cx,
-                        move |mut menu, _, _| {
-                            for &encoding in ENCODINGS {
-                                menu = menu.item(reopen(
-                                    encoding.label().into(),
-                                    DiskAction::Reopen(encoding),
-                                ));
-                            }
-                            menu
-                        },
-                    );
-                    if enabled {
-                        let save = item.clone();
-                        menu = menu.submenu(
-                            tr("Save with Encoding"),
-                            window,
-                            cx,
-                            move |mut menu, _, _| {
-                                for &encoding in ENCODINGS {
-                                    menu = menu.item(save(
-                                        encoding.label().into(),
-                                        DiskAction::Save(encoding),
-                                    ));
-                                }
-                                menu
-                            },
+        let label = tr(if remote {
+            "Remote text file"
+        } else {
+            "Text file actions"
+        });
+        let button = Button::new(if remote {
+            "remote-text-actions"
+        } else {
+            "text-file-actions"
+        })
+        .small()
+        .ghost()
+        .w(px(28.))
+        .h(px(28.))
+        .icon(gpui_kit::assets::IconName::FileText)
+        .tooltip(label.clone())
+        .accessibility_label(label)
+        .disabled(self.is_saving() || self.picking || self.editing_locked)
+        .dropdown_menu(move |mut menu, window, cx| {
+            let weak = weak.clone();
+            let item = move |label: String, action: TextAction| {
+                let view = weak.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        if view
+                            .active_reader()
+                            .is_some_and(|r| r.document.version() == version)
+                        {
+                            view.text_action(action, window, cx);
+                        }
+                    });
+                })
+            };
+            if remote {
+                menu = if editing {
+                    menu.item(
+                        item(tr("Save Remote File"), TextAction::SaveRemote).disabled(!can_save),
+                    )
+                } else {
+                    menu.item(item(tr("Enable Remote Editing"), TextAction::EnableEditing))
+                };
+                if editing && !can_save {
+                    menu =
+                        menu.item(PopupMenuItem::new(tr("Atomic save unavailable")).disabled(true));
+                }
+                menu = menu
+                    .item(item(tr("Save a Copy…"), TextAction::SaveAs))
+                    .separator();
+            } else if draft {
+                menu = menu.item(item(tr("Save As…"), TextAction::SaveAs));
+            }
+            if source {
+                let choose = item.clone();
+                menu = menu.submenu(tr("File Type"), window, cx, move |menu, _, _| {
+                    let mut menu = menu.scrollable(true);
+                    if !draft {
+                        menu = menu
+                            .item(
+                                choose(tr("Detect from filename"), TextAction::Mode(None))
+                                    .checked(mode.is_none()),
+                            )
+                            .separator();
+                    }
+                    for &(label, ext) in TEXT_MODES {
+                        menu = menu.item(
+                            choose(
+                                if ext == "txt" {
+                                    tr("Plain Text")
+                                } else {
+                                    label.to_owned()
+                                },
+                                TextAction::Mode(Some(ext)),
+                            )
+                            .checked(mode == Some(ext)),
                         );
                     }
-                    if source {
-                        menu = menu
-                            .separator()
-                            .item(item(tr("Compare with Disk"), DiskAction::Compare))
-                            .item(item(tr("Reload from Disk"), DiskAction::Reload));
-                        if enabled {
-                            menu = menu.item(item(tr("Merge Disk Changes"), DiskAction::Merge));
-                        }
-                    }
                     menu
-                })
+                });
+            }
+            if !draft {
+                let reopen = item.clone();
+                menu = menu.submenu(
+                    tr("Reopen with Encoding"),
+                    window,
+                    cx,
+                    move |mut menu, _, _| {
+                        for &encoding in ENCODINGS {
+                            menu = menu.item(reopen(
+                                encoding.label().into(),
+                                TextAction::Reopen(encoding),
+                            ));
+                        }
+                        menu
+                    },
+                );
+            }
+            if writable && can_save {
+                let save = item.clone();
+                menu = menu.submenu(
+                    tr("Save with Encoding"),
+                    window,
+                    cx,
+                    move |mut menu, _, _| {
+                        for &encoding in ENCODINGS {
+                            menu = menu
+                                .item(save(encoding.label().into(), TextAction::Save(encoding)));
+                        }
+                        menu
+                    },
+                );
+            }
+            if source {
+                menu = menu
+                    .separator()
+                    .item(item(tr("Compare open files…"), TextAction::CompareOpen));
+                if !draft {
+                    menu = menu
+                        .item(item(
+                            tr(if remote {
+                                "Compare with Remote"
+                            } else {
+                                "Compare with Disk"
+                            }),
+                            TextAction::Compare,
+                        ))
+                        .item(item(
+                            tr(if remote {
+                                "Reload from Remote"
+                            } else {
+                                "Reload from Disk"
+                            }),
+                            TextAction::Reload,
+                        ));
+                    if writable {
+                        menu = menu.item(item(
+                            tr(if remote {
+                                "Merge Remote Changes"
+                            } else {
+                                "Merge Disk Changes"
+                            }),
+                            TextAction::Merge,
+                        ));
+                    }
+                }
+            }
+            menu
+        });
+        Some(
+            div()
+                .id(SharedString::from(format!(
+                    "text-actions-{version:?}-{editing}"
+                )))
+                .child(button)
                 .into_any_element(),
         )
     }
 
-    fn disk_action(&mut self, action: DiskAction, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_saving() || self.editing_locked || self.picking {
-            return;
-        }
-        let Some(reader) = self.active_reader() else {
-            return;
-        };
-        if reader.document.remote.is_some()
-            || reader.document.temporary
-            || reader.document.draft_directory.is_some()
+    fn text_action(&mut self, action: TextAction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_saving()
+            || self.editing_locked
+            || self.picking
+            || crate::app::workspace_editors_locked(cx)
         {
             return;
         }
+        let Some(reader) = self.active.and_then(|i| self.tabs[i].as_reader_mut()) else {
+            return;
+        };
+        if reader.document.temporary {
+            return;
+        }
+        match action {
+            TextAction::EnableEditing => {
+                if reader.document.remote.is_some() && !self.loading {
+                    reader.document.remote_editing = true;
+                    reader.set_user_readonly(false, false, cx);
+                    reader.set_preview(false, cx);
+                    reader.focus_source(window, cx);
+                    self.observe_autosave(window, cx);
+                    cx.notify();
+                }
+                return;
+            }
+            TextAction::SaveRemote => return self.save_active(window, cx),
+            TextAction::SaveAs => return self.save_as_active(window, cx),
+            TextAction::CompareOpen => return self.compare_open_files(window, cx),
+            TextAction::Mode(extension) => {
+                reader.set_text_mode(extension, window, cx);
+                reader.focus_source(window, cx);
+                if reader.document.draft_directory.is_some()
+                    && let Some(editor) = reader.editor()
+                {
+                    self.checkpoint_editor(editor.entity_id(), cx);
+                }
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        let remote = reader.document.remote.clone();
+        let remote_file = remote.is_some();
         let dirty = reader.is_dirty();
         let path = reader.document.path.clone();
         let version = reader.refresh_version(cx);
         let editor = reader.editor();
         let expected = reader.document.snapshot.saved_text();
-        if matches!(action, DiskAction::Save(_) | DiskAction::Merge)
+        if matches!(action, TextAction::Save(_) | TextAction::Merge)
             && (reader.document.user_readonly || expected.is_none())
         {
             return;
         }
-        if let DiskAction::Save(encoding) = action {
+        if let TextAction::Save(encoding) = action {
             if let Some(editor) = editor {
                 self.write_editor(editor.entity_id(), Some(encoding), window, cx);
             }
             return;
         }
-        if dirty && matches!(action, DiskAction::Reopen(_)) {
+        if reader.document.draft_directory.is_some() {
+            return;
+        }
+        if dirty && matches!(action, TextAction::Reopen(_)) {
             self.error =
                 Some(tr("Save or discard your changes before switching encodings.").into());
             cx.notify();
             return;
         }
         let encoding = match action {
-            DiskAction::Reopen(encoding) => Some(encoding),
+            TextAction::Reopen(encoding) => Some(encoding),
             _ => reader.document.encoding_override,
         };
         let local = editor.map(|e| e.read(cx).text().clone());
-        let prompt = (dirty && action == DiskAction::Reload).then(|| {
+        let prompt = (dirty && action == TextAction::Reload).then(|| {
             crate::views::prompt::open(
                 window,
                 PromptLevel::Warning,
                 &tr("Reload and discard unsaved edits?"),
                 None,
-                &[tr("Keep Editing").as_str(), tr("Reload from Disk").as_str()],
+                &[
+                    tr("Keep Editing").as_str(),
+                    tr(if remote_file {
+                        "Reload from Remote"
+                    } else {
+                        "Reload from Disk"
+                    })
+                    .as_str(),
+                ],
                 cx,
             )
         });
@@ -290,13 +400,22 @@ impl Workspace {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let doc = files::read_with_encoding(&path, encoding, &Default::default())?;
+                    let (doc, stamp) = if let Some(session) = &remote {
+                        let (doc, version) =
+                            session.read_text_version(&path, encoding, &Default::default())?;
+                        (doc, Some(version))
+                    } else {
+                        (
+                            files::read_with_encoding(&path, encoding, &Default::default())?,
+                            None,
+                        )
+                    };
                     anyhow::ensure!(
                         superfile_services::documents::fits_text_editor(&doc.text),
                         "Document exceeds editor layout limits"
                     );
                     let local = local.map(|text| text.to_string());
-                    let merged = if action == DiskAction::Merge {
+                    let merged = if action == TextAction::Merge {
                         Some(files::merge_text(
                             expected.as_deref().unwrap_or(""),
                             local.as_deref().unwrap_or(""),
@@ -305,7 +424,7 @@ impl Workspace {
                     } else {
                         None
                     };
-                    Ok::<_, anyhow::Error>((doc, local, merged))
+                    Ok::<_, anyhow::Error>((doc, local, merged, stamp, remote, path))
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -321,19 +440,27 @@ impl Workspace {
                 if view.is_saving() {
                     return;
                 }
-                let (doc, local, merged) = match result {
+                let (doc, local, merged, stamp, remote, path) = match result {
                     Ok(value) => value,
                     Err(error) => {
                         view.error = Some(format!("{error:#}").into());
                         return;
                     }
                 };
-                if action == DiskAction::Compare {
+                if action == TextAction::Compare {
                     crate::views::reader::show_text_comparison(
-                        tr("Compare with Disk"),
+                        tr(if remote_file {
+                            "Compare with Remote"
+                        } else {
+                            "Compare with Disk"
+                        }),
                         tr("Working copy"),
                         local.unwrap_or_default(),
-                        tr("Disk version"),
+                        tr(if remote_file {
+                            "Remote version"
+                        } else {
+                            "Disk version"
+                        }),
                         doc.text,
                         window,
                         cx,
@@ -342,7 +469,12 @@ impl Workspace {
                 }
                 let old = view.tabs[index].as_reader().unwrap();
                 let mut reader = Reader::new(doc, window, cx);
-                reader.inherit_view(old, cx);
+                reader.inherit_view(old, window, cx);
+                if let Some(session) = remote {
+                    reader.set_remote(session, path.clone(), view.editing_locked, cx);
+                    reader.document.remote_version = stamp;
+                    reader.title = path.display().to_string().into();
+                }
                 reader.document.encoding_override =
                     encoding.map(|_| reader.document.text_format.encoding);
                 reader.set_word_wrap(view.word_wrap, window, cx);
@@ -368,7 +500,7 @@ impl Workspace {
                     .and_then(Reader::editor)
                     .map(|e| e.entity_id())
                 {
-                    if action == DiskAction::Merge {
+                    if action == TextAction::Merge {
                         view.checkpoint_editor(id, cx);
                     } else {
                         view.finish_recovery(id, cx);
@@ -383,8 +515,105 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{DiskAction, Encoding, Workspace, files};
+    use super::{Encoding, TextAction, Workspace, files};
     use gpui_kit::{AppContext, TestAppContext, component::WindowExt, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    fn draft_menu_changes_format_without_saving_and_first_save_uses_chosen_encoding(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.json");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::app::remote::init(Default::default(), cx);
+        });
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(None, window, cx))
+        });
+        let text = r#"{"name":"草稿","items":[1,2]}"#;
+        let editor = cx
+            .update_window(handle, |_, window, cx| {
+                view.update(cx, |v, cx| {
+                    v.choose_new_file_in(dir.path().to_owned(), window, cx)
+                });
+                let editor = view.read(cx).active_reader().unwrap().editor().unwrap();
+                editor.update(cx, |e, cx| e.replace_all(text, window, cx));
+                editor
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("text-file-actions", cx);
+            window.within("popup-menu").hover(1usize, cx);
+            window
+                .within("submenu")
+                .within("popup-menu")
+                .click(3usize, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            let reader = view.read(cx).active_reader().unwrap();
+            assert!(reader.is_dirty() && reader.is_json());
+            assert!(reader.title.ends_with(".json"));
+            assert_eq!(reader.editor().unwrap(), editor);
+            assert_eq!(reader.document.draft_directory.as_deref(), Some(dir.path()));
+            assert_eq!(
+                reader.share_source(cx).unwrap().name.to_str(),
+                Some(reader.title.as_ref())
+            );
+            assert!(view.read(cx).open_document_paths().is_empty());
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+            view.update(cx, |v, cx| v.active_reader().unwrap().inspect(window, cx));
+            window.render_frame(cx);
+            assert!(window.find("inspect-reveal").visible());
+            assert!(window.find("inspect-system").visible());
+            window.click("inspect-bytes", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.close_dialog(cx);
+            window.render_frame(cx);
+            window.click("text-file-actions", cx);
+            window.within("popup-menu").hover(2usize, cx);
+            window
+                .within("submenu")
+                .within("popup-menu")
+                .click(2usize, cx);
+        })
+        .unwrap();
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            files::text_format::encode(text, Encoding::Utf16Le)
+                .unwrap()
+                .as_ref()
+        );
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let reader = v.active_reader().unwrap();
+                assert!(!reader.is_dirty() && reader.is_json());
+                assert!(reader.document.draft_directory.is_none());
+                assert_eq!(reader.editor().unwrap(), editor);
+                let saved = reader.document.path.clone();
+                v.text_action(TextAction::Mode(Some("md")), window, cx);
+                let reader = v.active_reader().unwrap();
+                assert!(reader.can_preview() && !reader.is_json());
+                assert_eq!(reader.document.path, saved);
+                v.text_action(TextAction::Mode(None), window, cx);
+                let reader = v.active_reader().unwrap();
+                assert!(reader.is_json() && !reader.is_dirty());
+                assert_eq!(reader.document.path, saved);
+                assert_eq!(editor.read(cx).value().as_ref(), text);
+            });
+        })
+        .unwrap();
+    }
 
     #[cfg(unix)]
     #[gpui_kit::test]
@@ -425,6 +654,13 @@ mod tests {
         });
         let editor = cx.update(|cx| view.read(cx).active_reader().unwrap().editor().unwrap());
         cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                v.text_action(TextAction::Mode(Some("md")), window, cx);
+                let reader = v.active_reader().unwrap();
+                assert!(reader.can_preview());
+                assert_eq!(reader.document.path, path);
+                assert!(reader.document.remote.is_some());
+            });
             assert!(!editor.read(cx).context_menu_capabilities().is_editable());
             window.render_frame(cx);
             window.click("remote-text-actions", cx);
@@ -471,7 +707,61 @@ mod tests {
         cx.simulate_new_path_selection(|_| Some(local.clone()));
         cx.run_until_parked();
         assert_eq!(std::fs::read(local).unwrap(), encode("我的编辑\n"));
-        assert_eq!(std::fs::read(path).unwrap(), encode("外部稿"));
+        assert_eq!(std::fs::read(&path).unwrap(), encode("外部稿"));
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |v, cx| v.text_action(TextAction::Compare, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            assert!(window.has_active_dialog(cx));
+            window.close_dialog(cx);
+            assert_eq!(editor.read(cx).value().as_ref(), "我的编辑\n");
+            view.update(cx, |v, cx| v.text_action(TextAction::Merge, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            let reader = view.read(cx).active_reader().unwrap();
+            assert!(reader.is_dirty() && reader.document.merge_pending);
+            assert!(reader.document.remote_editing && reader.document.remote.is_some());
+            assert!(reader.can_preview());
+            assert_eq!(reader.document.path, path);
+            assert_eq!(
+                reader.document.snapshot.saved_text().as_deref(),
+                Some("外部稿")
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), encode("外部稿"));
+            reader
+                .editor()
+                .unwrap()
+                .update(cx, |e, cx| e.replace_all("合并完成", window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                v.text_action(TextAction::Save(Encoding::Utf8), window, cx)
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "合并完成");
+        std::fs::write(&path, "远端更新").unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |v, cx| v.text_action(TextAction::Reload, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let reader = view.read(cx).active_reader().unwrap();
+            assert_eq!(
+                reader.editor().unwrap().read(cx).value().as_ref(),
+                "远端更新"
+            );
+            assert!(reader.document.remote.is_some() && !reader.is_dirty());
+            assert_eq!(reader.document.path, path);
+        });
     }
 
     #[gpui_kit::test]
@@ -549,7 +839,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             assert!(window.has_active_dialog(cx));
             window.close_dialog(cx);
-            view.update(cx, |v, cx| v.disk_action(DiskAction::Merge, window, cx));
+            view.update(cx, |v, cx| v.text_action(TextAction::Merge, window, cx));
         })
         .unwrap();
         cx.run_until_parked();

@@ -221,7 +221,7 @@ impl Workspace {
                         }
                         let mut reader =
                             crate::views::reader::Reader::from_content(content, window, cx);
-                        reader.inherit_view(current, cx);
+                        reader.inherit_view(current, window, cx);
                         if (current.document.path_reload || current.document.source_missing)
                             && let superfile_core::session::SessionTab::File {
                                 position: Some(position),

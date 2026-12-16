@@ -97,6 +97,7 @@ impl Workspace {
         reader.title = draft.title.into();
         reader.set_word_wrap(self.word_wrap, window, cx);
         reader.restore_draft_text(draft.text, window, cx);
+        reader.set_text_mode(None, window, cx);
         superfile_services::telemetry::track("draft_recovered", []);
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.empty_home = false;
@@ -358,7 +359,7 @@ impl Workspace {
             return;
         };
         if reader.document.draft_directory.is_some() {
-            self.save_draft(id, window, cx);
+            self.save_draft(id, encoding, window, cx);
             return;
         }
         let editor = reader.editor().unwrap();
@@ -494,7 +495,13 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn save_draft(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_draft(
+        &mut self,
+        id: EntityId,
+        encoding: Option<superfile_core::text_format::Encoding>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.picking || crate::app::updates::busy(cx) {
             self.cancel_close_request(cx);
             return;
@@ -578,7 +585,7 @@ impl Workspace {
                             let result = cx.background_executor().spawn(async move {
                                 let started = std::time::Instant::now();
                                 let mut format = superfile_services::files::destination_format(&destination, format);
-                                format.encoding = format.rules.encoding.unwrap_or(format.encoding);
+                                format.encoding = encoding.or(format.rules.encoding).unwrap_or(format.encoding);
                                 let saved = superfile_services::files::text_format::prepare_text(&text, format);
                                 format.detect_lines(&saved);
                                 let result = superfile_services::files::save_new_encoded(&destination, &saved, format.encoding, &cancel);
@@ -610,7 +617,10 @@ impl Workspace {
                             let old = super::header::Target::from_reader(reader);
                             let text = reader.sync_formatted_text(text, Some(saved), window, cx);
                             reader.document.text_format = format;
-                            reader.document.encoding_override = match format.encoding {superfile_core::text_format::Encoding::Gbk | superfile_core::text_format::Encoding::Latin1 | superfile_core::text_format::Encoding::Utf16LePlain | superfile_core::text_format::Encoding::Utf16BePlain => Some(format.encoding), _ => None};
+                            reader.document.encoding_override = encoding.or_else(|| {
+                                use superfile_core::text_format::Encoding;
+                                matches!(format.encoding, Encoding::Gbk | Encoding::Latin1 | Encoding::Utf16LePlain | Encoding::Utf16BePlain).then_some(format.encoding)
+                            });
                             reader.bind_saved_draft(path, text, window, cx);
                             reader.apply_text_format(format, cx);
                             reader.set_word_wrap(word_wrap, window, cx);

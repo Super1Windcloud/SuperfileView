@@ -84,59 +84,67 @@ impl Reader {
 
 impl Reader {
     pub fn new(document: Document, window: &mut Window, cx: &mut App) -> Self {
-        let presentation = TextPresentation::for_path(&document.path);
-        let renderer = if document.kind == DocumentKind::Markdown || presentation.markup.is_some() {
+        let path = document.path;
+        let source = SourceReader::new(
+            &document.text,
+            source::language(&path),
+            false,
+            ScrollHandle::new(),
+            window,
+            cx,
+        );
+        let mut reader = Self {
+            active: std::cell::Cell::new(None),
+            title: path.display().to_string().into(),
+            document: DocumentSession::new(
+                path.clone(),
+                ContentSnapshot::Formatted(document.text.into(), document.format),
+            )
+            .with_edit(Some(source.edit.clone())),
+            structured_controls: None,
+            projection: None,
+            renderer: Renderer::Source(source),
+        };
+        reader.apply_text_format(document.format, cx);
+        reader.bind_text_views(&path, document.kind, window, cx);
+        reader.restore_default_preview(cx);
+        reader
+    }
+
+    // Bind every projection to the retained editor, including after Save As.
+    pub(super) fn bind_text_views(
+        &mut self,
+        path: &std::path::Path,
+        kind: DocumentKind,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(source) = self.source().cloned() else {
+            return;
+        };
+        let editor = source.edit.editor().clone();
+        let presentation = TextPresentation::for_path(path);
+        self.renderer = if kind == DocumentKind::Markdown || presentation.markup.is_some() {
             Renderer::Markup(Box::new(MarkupReader::new(
-                &document.path,
-                &document.text,
+                path,
+                source,
+                editor.read(cx).value().as_ref(),
                 presentation.markup.unwrap_or(MarkupFormat::Markdown),
                 window,
                 cx,
             )))
         } else {
-            Renderer::Source(SourceReader::new(
-                &document.text,
-                source::language(&document.path),
-                false,
-                ScrollHandle::new(),
-                window,
-                cx,
-            ))
+            Renderer::Source(source)
         };
-        let projection = Projection::new(&presentation, None, cx);
-        if let Some(projection) = &projection {
-            projection.set_base_dir(document.path.parent(), cx);
-            if let Renderer::Source(source) = &renderer {
-                projection.bind_editor(source.edit.editor().downgrade(), cx);
-            }
+        self.projection = Projection::new(&presentation, None, cx);
+        if let Some(projection) = &self.projection {
+            projection.set_base_dir(path.parent(), cx);
+            projection.bind_editor(editor.downgrade(), cx);
         }
-        let structured_controls = presentation.structured.then(|| {
-            let editor = match &renderer {
-                Renderer::Source(source) => Some(source.edit.editor().clone()),
-                _ => None,
-            };
-            cx.new(|_| json_format::JsonFormat::new(document.path.clone(), editor))
-        });
-        let mut reader = Self {
-            active: std::cell::Cell::new(None),
-            title: document.path.display().to_string().into(),
-            document: DocumentSession::new(
-                document.path,
-                ContentSnapshot::Formatted(document.text.into(), document.format),
-            )
-            .with_edit(match &renderer {
-                Renderer::Source(source) => Some(source.edit.clone()),
-                Renderer::Markup(markup) => Some(markup.source.edit.clone()),
-                _ => None,
-            }),
-            structured_controls,
-            projection,
-            renderer,
-        };
-        reader.apply_text_format(document.format, cx);
-        reader.bind_json_menu(cx);
-        reader.restore_default_preview(cx);
-        reader
+        self.structured_controls = presentation
+            .structured
+            .then(|| cx.new(|_| json_format::JsonFormat::new(path.to_owned(), Some(editor))));
+        self.bind_json_menu(cx);
     }
     pub fn from_archive(document: superfile_services::archive::Archive, cx: &mut App) -> Self {
         Self {

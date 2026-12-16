@@ -46,6 +46,8 @@ Launch Superfile and choose **Open File** or **Open Folder** from the start page
 | Media, books, and archives | View images, SVGs, GIFs, ebooks, and diagrams. Browse ZIP and TAR archives. |
 | Local folders and SSH | Search across local files and preview replacements. Compare edits with the version on disk. Opt in to editing remote text and save manually to an SFTP server supporting atomic replacement. |
 
+For a new document, choose **Text file actions → File Type** in the toolbar to preview and edit Markdown, JSON, CSV, and other formats before saving. Use **Remote text file → File Type** for SFTP files. Switching views keeps existing filenames intact. Enable remote editing before writing back to the server.
+
 **Settings → Files** controls temporary previews, default views, read-only opening, and save timing. You can also change interface and editor font sizes, import fonts and themes, and switch between English and Simplified Chinese. **Supported File Formats** in the application menu lists the available reader and editing actions for each extension. [Format catalog](docs/format-catalog.md) · [Theme guide](docs/themes.md) · [Feature status and limitations](docs/support.md)
 
 ## Build from source

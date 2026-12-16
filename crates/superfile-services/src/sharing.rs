@@ -93,6 +93,19 @@ impl Contents {
         })
     }
 
+    pub fn read_bytes(self, name: &OsStr, cancel: &Cancellation) -> Result<crate::paged::TextPage> {
+        match self {
+            Self::Local(path) | Self::Cached(path) => {
+                crate::paged::read_binary_page_cancellable(&path, 0, cancel)
+            }
+            Self::Text(..) | Self::EditedPage(..) => {
+                let mut file = tempfile::NamedTempFile::new()?;
+                self.write(file.as_file_mut(), cancel)?;
+                crate::paged::generated_binary(Path::new(name), file)
+            }
+        }
+    }
+
     pub fn save_copy(
         self,
         selected_path: &Path,

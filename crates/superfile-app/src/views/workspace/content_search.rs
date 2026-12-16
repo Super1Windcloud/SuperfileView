@@ -37,18 +37,24 @@ impl Workspace {
         if window.has_active_dialog(cx) {
             return;
         }
+        let label = |reader: &crate::views::reader::Reader| {
+            if reader.document.draft_directory.is_some() {
+                reader.title.to_string()
+            } else {
+                reader.document.path.display().to_string()
+            }
+        };
         let active = self
             .active_reader()
             .filter(|r| r.document.snapshot.saved_text().is_some())
-            .and_then(|r| Some((r.document.path.clone(), r.editor()?.downgrade())));
+            .and_then(|r| Some((label(r), r.editor()?.downgrade())));
         let candidates = active
             .as_ref()
-            .map(|(path, _)| {
+            .map(|(_, editor)| {
                 self.readers()
-                    .filter(|r| {
-                        r.document.path != *path && r.document.snapshot.saved_text().is_some()
-                    })
-                    .filter_map(|r| Some((r.document.path.clone(), r.editor()?.downgrade())))
+                    .filter(|r| r.document.snapshot.saved_text().is_some())
+                    .filter_map(|r| Some((label(r), r.editor()?.downgrade())))
+                    .filter(|(_, candidate)| candidate != editor)
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -61,7 +67,7 @@ impl Workspace {
                     list.child(tr("Open two text files and select one to compare."))
                 })
                 .children(candidates.iter().enumerate().map(|(i, (path, editor))| {
-                    let right_label = path.display().to_string();
+                    let right_label = path.clone();
                     let right = editor.clone();
                     let left = active.clone();
                     Button::new(("compare-tab", i))
@@ -77,7 +83,7 @@ impl Workspace {
                             let right_text = right.read(cx).value().to_string();
                             crate::views::reader::show_text_comparison(
                                 tr("Compare open files…"),
-                                label.display().to_string(),
+                                label.clone(),
                                 left_text,
                                 right_label.clone(),
                                 right_text,

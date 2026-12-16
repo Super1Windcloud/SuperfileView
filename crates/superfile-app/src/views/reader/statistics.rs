@@ -58,7 +58,14 @@ pub(super) fn count_label(key: &str, value: usize) -> String {
 }
 
 fn format_label(reader: &Reader, cx: &App) -> String {
-    let path = &reader.document.path;
+    if let Some(mode) = reader.document.text_mode {
+        return mode.to_ascii_uppercase();
+    }
+    let path = if reader.document.draft_directory.is_some() {
+        std::path::Path::new(reader.title.as_ref())
+    } else {
+        &reader.document.path
+    };
     if let Renderer::Surface(surface) = &reader.renderer
         && surface
             .operations()
@@ -254,7 +261,16 @@ impl FileStatistics {
             self.format = format;
             cx.notify();
         }
-        if document.remote.is_some() {
+        if document.draft_directory.is_some() {
+            // Until the first save, drafts are UTF-8, with no bytes on disk.
+            let bytes = reader
+                .editor()
+                .map(|editor| editor.read(cx).text().len() as u64);
+            if self.bytes != bytes {
+                self.bytes = bytes;
+                cx.notify();
+            }
+        } else if document.remote.is_some() {
             let bytes = document
                 .remote_version
                 .as_ref()
@@ -265,7 +281,7 @@ impl FileStatistics {
                 self.bytes = bytes;
                 cx.notify();
             }
-        } else if changed && document.draft_directory.is_none() {
+        } else if changed {
             let path = document.path.clone();
             let task = cx.background_executor().spawn(async move {
                 let metadata = std::fs::metadata(path).ok()?;

@@ -450,6 +450,39 @@ impl Session {
         })?;
         Ok(target)
     }
+    /// Read an independent version for comparison or merge. A failed decode or
+    /// a cancelled comparison must not replace the open document's cache.
+    pub fn read_text_version(
+        &self,
+        path: &Path,
+        encoding: Option<superfile_core::text_format::Encoding>,
+        cancel: &Cancellation,
+    ) -> Result<(superfile_core::Document, RemoteVersion)> {
+        let cached = self.cache_path(path)?;
+        let dir = tempfile::tempdir()?;
+        let target = dir
+            .path()
+            .join(cached.file_name().context("Missing remote filename")?);
+        let stamp = self.with_transport(cancel, |transport| {
+            let stamp = transport.stat(path, cancel)?;
+            ensure!(
+                stamp
+                    .size
+                    .is_some_and(|size| size <= crate::files::MAX_DOCUMENT_BYTES),
+                "Remote text exceeds editor limit"
+            );
+            transport.download(path, &target, &AtomicU64::new(0), cancel)?;
+            ensure!(
+                transport.stat(path, cancel)? == stamp,
+                "Remote file changed while opening. Retry the read."
+            );
+            Ok(stamp)
+        })?;
+        let mut doc = crate::files::read_with_encoding(&target, encoding, cancel)?;
+        doc.path = cached;
+        Ok((doc, RemoteVersion::from([(path.to_owned(), Some(stamp))])))
+    }
+
     pub fn read_content(
         &self,
         path: &Path,

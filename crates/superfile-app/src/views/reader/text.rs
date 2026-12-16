@@ -93,7 +93,10 @@ impl Reader {
             _ => None,
         }
     }
-    pub fn inherit_view(&mut self, old: &Self, cx: &mut App) {
+    pub fn inherit_view(&mut self, old: &Self, window: &mut Window, cx: &mut App) {
+        if let Some(extension) = old.document.text_mode {
+            self.set_text_mode(Some(extension), window, cx);
+        }
         self.document.inherit_identity(&old.document);
         if let Some(projection) = &old.projection {
             self.set_preview(projection.visible(), cx);

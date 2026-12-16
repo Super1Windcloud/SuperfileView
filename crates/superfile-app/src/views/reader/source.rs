@@ -20,14 +20,16 @@ pub(super) fn language(path: &std::path::Path) -> &'static str {
 
 /// Shared basic editor surface for text/code and read-only value dialogs.
 /// Native gutter, folding and scrollbars share the editor's layout frame.
+#[derive(Clone)]
 pub(super) struct SourceReader {
     pub edit: crate::app::edit_session::EditSession,
     pub minimap: Entity<Minimap>,
+    pub preview_scroll: ScrollHandle,
     pub find: Entity<super::find::FindBar>,
     pub(super) json_controls: Option<WeakEntity<super::json_format::JsonFormat>>,
     font_size: Option<Pixels>,
     code_page: bool,
-    _minimap_subscription: Subscription,
+    _minimap_subscription: Rc<Subscription>,
 }
 impl SourceReader {
     pub fn new(
@@ -58,7 +60,7 @@ impl SourceReader {
             state.set_readonly(readonly, cx);
             state
         });
-        let minimap = cx.new(|cx| Minimap::new(state.clone(), scroll, cx));
+        let minimap = cx.new(|cx| Minimap::new(state.clone(), scroll.clone(), cx));
         let edit = crate::app::edit_session::EditSession::new(state.clone(), text, readonly, cx);
         let find = cx.new(|cx| {
             super::find::FindBar::new(super::find::Target::Editor(state.clone()), window, cx)
@@ -73,11 +75,12 @@ impl SourceReader {
         Self {
             edit,
             minimap,
+            preview_scroll: scroll,
             find,
             json_controls: None,
             font_size: None,
             code_page: false,
-            _minimap_subscription: subscription,
+            _minimap_subscription: Rc::new(subscription),
         }
     }
     pub fn is_dirty(&self) -> bool {

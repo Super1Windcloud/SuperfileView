@@ -128,7 +128,7 @@ impl Workspace {
                                         content, window, cx,
                                     );
                                     if let Some(current) = view.tabs[index].as_reader() {
-                                        reader.inherit_view(current, cx);
+                                        reader.inherit_view(current, window, cx);
                                     }
                                     reader.set_remote(
                                         session.clone(),

@@ -25,6 +25,8 @@ pub(crate) struct DocumentSession {
     pub text_format: superfile_core::text_format::TextFormat,
     pub encoding_override: Option<superfile_core::text_format::Encoding>,
     pub user_readonly: bool,
+    // An explicit view format must never become a filesystem or SFTP destination.
+    pub text_mode: Option<&'static str>,
     pub draft_directory: Option<PathBuf>,
     pub recovery_key: Option<String>,
     version: DocumentVersion,
@@ -46,6 +48,7 @@ impl DocumentSession {
             text_format: Default::default(),
             encoding_override: None,
             user_readonly: false,
+            text_mode: None,
             draft_directory: None,
             recovery_key: None,
             version: DocumentVersion {

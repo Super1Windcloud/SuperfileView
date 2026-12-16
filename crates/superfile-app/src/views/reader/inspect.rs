@@ -9,6 +9,7 @@ use superfile_services::locale::tr;
 
 struct Inspector {
     path: PathBuf,
+    snapshot: Option<Result<super::sharing::ShareSource, String>>,
     local: bool,
     mode: String,
     access: &'static str,
@@ -41,15 +42,25 @@ impl Reader {
         } else {
             "Read-only preview"
         };
-        let path = self.document.path.clone();
+        let local = self.document.remote.is_none() && self.document.draft_directory.is_none();
+        let snapshot = if !local || self.is_dirty() {
+            Some(self.share_source(cx).map_err(|error| error.to_string()))
+        } else {
+            None
+        };
+        let path = if self.document.draft_directory.is_some() {
+            PathBuf::from(self.title.as_ref())
+        } else {
+            self.document.path.clone()
+        };
         let title = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let local = self.document.remote.is_none() && self.document.draft_directory.is_none();
         let inspector = cx.new(|_| Inspector {
             path,
+            snapshot,
             local,
             mode,
             access,
@@ -71,24 +82,55 @@ impl Reader {
 }
 
 impl Inspector {
-    fn load_bytes(&mut self, cx: &mut Context<Self>) {
-        if !self.local || self.task.is_some() {
+    fn run(&mut self, action: InspectAction, cx: &mut Context<Self>) {
+        if self.task.is_some() {
             return;
         }
-        self.error = None;
         let path = self.path.clone();
+        let source = if self.local && !matches!(action, InspectAction::Bytes) {
+            None
+        } else {
+            self.snapshot.clone()
+        };
+        self.error = None;
         let (cancel, guard) = superfile_services::work::Cancellation::task();
         self.task = Some(cx.spawn(async move |view, cx| {
             let _guard = guard;
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    superfile_services::paged::read_binary_page_cancellable(&path, 0, &cancel)
+                    let source = source.transpose().map_err(anyhow::Error::msg)?;
+                    if matches!(action, InspectAction::Bytes) {
+                        let page = match source {
+                            Some(source) => source.read_bytes(&cancel)?,
+                            None => superfile_services::paged::read_binary_page_cancellable(
+                                &path, 0, &cancel,
+                            )?,
+                        };
+                        return Ok::<_, anyhow::Error>((Some(page), path, None));
+                    }
+                    let file = source.map(|s| s.prepare(&cancel)).transpose()?;
+                    let target = file.as_ref().map_or(path.as_path(), |file| file.path());
+                    if matches!(action, InspectAction::Open) {
+                        anyhow::ensure!(can_open_document(target), "Unsupported document type");
+                        superfile_services::platform::open(target)?;
+                    }
+                    Ok((None, target.to_path_buf(), file))
                 })
                 .await;
             let _ = view.update(cx, |v, cx| {
                 match result {
-                    Ok(page) => v.bytes = Some(cx.new(|_| PagedReader::readonly(page))),
+                    Ok((Some(page), _, _)) => {
+                        v.bytes = Some(cx.new(|_| PagedReader::readonly(page)));
+                    }
+                    Ok((None, path, file)) => {
+                        if matches!(action, InspectAction::Reveal) {
+                            cx.reveal_path(&path);
+                        }
+                        if let Some(file) = file {
+                            file.keep();
+                        }
+                    }
                     Err(error) => v.error = Some(error.to_string()),
                 }
                 v.task = None;
@@ -97,25 +139,13 @@ impl Inspector {
         }));
         cx.notify();
     }
+}
 
-    fn open_default(&mut self, cx: &mut Context<Self>) {
-        if !self.local || !can_open_document(&self.path) || self.task.is_some() {
-            return;
-        }
-        let path = self.path.clone();
-        self.task = Some(cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { superfile_services::platform::open(path) })
-                .await;
-            let _ = view.update(cx, |v, cx| {
-                v.error = result.err().map(|err| err.to_string());
-                v.task = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
+#[derive(Clone, Copy)]
+enum InspectAction {
+    Bytes,
+    Open,
+    Reveal,
 }
 
 fn can_open_document(path: &std::path::Path) -> bool {
@@ -141,35 +171,49 @@ impl Render for Inspector {
                     .child(self.path.to_string_lossy().into_owned()),
             )
             .child(format!("{} · {}", self.mode, tr(self.access)))
-            .when(self.local, |v| {
-                v.child(
-                    h_flex()
-                        .gap_2()
-                        .flex_wrap()
-                        .child(
-                            Button::new("inspect-bytes")
-                                .small()
-                                .label(tr("File bytes"))
-                                .disabled(self.task.is_some())
-                                .on_click(cx.listener(|v, _, _, cx| v.load_bytes(cx))),
-                        )
-                        .when(can_open_document(&self.path), |bar| {
+            .when(!self.local, |v| {
+                v.child(tr(
+                    "External actions use a temporary copy of the current contents.",
+                ))
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        Button::new("inspect-bytes")
+                            .small()
+                            .label(tr("File bytes"))
+                            .disabled(self.task.is_some())
+                            .on_click(cx.listener(|v, _, _, cx| v.run(InspectAction::Bytes, cx))),
+                    )
+                    .when(
+                        can_open_document(
+                            self.snapshot
+                                .as_ref()
+                                .and_then(|source| source.as_ref().ok())
+                                .map_or(self.path.as_path(), |s| std::path::Path::new(&s.name)),
+                        ),
+                        |bar| {
                             bar.child(
                                 Button::new("inspect-system")
                                     .small()
                                     .label(tr("Open in default application"))
                                     .disabled(self.task.is_some())
-                                    .on_click(cx.listener(|v, _, _, cx| v.open_default(cx))),
+                                    .on_click(
+                                        cx.listener(|v, _, _, cx| v.run(InspectAction::Open, cx)),
+                                    ),
                             )
-                        })
-                        .child(
-                            Button::new("inspect-reveal")
-                                .small()
-                                .label(tr("Show in file manager"))
-                                .on_click(cx.listener(|v, _, _, cx| cx.reveal_path(&v.path))),
-                        ),
-                )
-            })
+                        },
+                    )
+                    .child(
+                        Button::new("inspect-reveal")
+                            .small()
+                            .label(tr("Show in file manager"))
+                            .disabled(self.task.is_some())
+                            .on_click(cx.listener(|v, _, _, cx| v.run(InspectAction::Reveal, cx))),
+                    ),
+            )
             .children(
                 self.error
                     .clone()

@@ -8,6 +8,7 @@ use std::{
 use superfile_core::session::SessionTab;
 use superfile_services::{paged::PageEdit, remote::Session, sharing::Contents};
 
+#[derive(Clone)]
 pub(crate) struct ShareSource {
     pub name: OsString,
     pub directory: Option<PathBuf>,
@@ -15,6 +16,7 @@ pub(crate) struct ShareSource {
     body: Body,
 }
 
+#[derive(Clone)]
 enum Body {
     Disk(PathBuf, Option<Session>),
     Text(
@@ -31,6 +33,14 @@ impl ShareSource {
     ) -> Result<superfile_services::sharing::SharedFile> {
         let (contents, _session) = self.body.materialize();
         contents.prepare(&self.name, cancel)
+    }
+
+    pub(super) fn read_bytes(
+        self,
+        cancel: &superfile_services::work::Cancellation,
+    ) -> Result<superfile_services::paged::TextPage> {
+        let (contents, _session) = self.body.materialize();
+        contents.read_bytes(&self.name, cancel)
     }
 
     pub fn save_copy(
@@ -81,9 +91,7 @@ impl Reader {
             .or_else(|| original.as_ref()?.parent().map(Path::to_path_buf));
         let body = if draft.is_some()
             || self.is_dirty()
-            || (remote.is_some()
-                && self.document.remote_editing
-                && self.document.snapshot.saved_text().is_some())
+            || (remote.is_some() && self.document.snapshot.saved_text().is_some())
         {
             let editor = self
                 .editor()
