@@ -1,13 +1,12 @@
-//! Keep decision delivery separate from dismissal of the modal surface.
+//! Close prompts must dismiss before the caller can close the parent window.
 use futures_channel::oneshot;
 use gpui_kit::{
     assets::IconName,
-    component::{ActiveTheme, Disableable, button::Button, h_flex, v_flex},
+    component::{ActiveTheme, Disableable, WindowExt, button::Button, h_flex, v_flex},
     prelude::FluentBuilder,
     *,
 };
 use std::{cell::Cell, rc::Rc};
-use superfile_services::locale::tr;
 
 pub(crate) fn open<T: Clone + Into<PromptButton>>(
     window: &mut Window,
@@ -58,29 +57,24 @@ fn show<T: Clone + Into<PromptButton>>(
                 let sender = sender.clone();
                 Button::new(("prompt-choice", i))
                     .outline()
-                    .disabled(!before_closing && selected.get().is_some())
+                    .disabled(selected.get().is_some())
                     .label(choice.label().clone())
                     .when(selected.get() == Some(i), |button| {
                         button.icon(IconName::Check)
                     })
-                    .on_click(move |_, window, _| {
+                    .on_click(move |_, window, cx| {
+                        let Some(sender) = sender.take() else { return };
                         if before_closing {
+                            window.close_dialog(cx);
+                        } else {
                             selected.set(Some(i));
-                        } else if let Some(sender) = sender.take() {
-                            selected.set(Some(i));
-                            let _ = sender.send(i);
+                            window.refresh();
                         }
-                        window.refresh();
+                        let _ = sender.send(i);
                     })
             });
             body = body.child(h_flex().gap_2().flex_wrap().children(buttons));
-            if before_closing {
-                body = body.child(div().text_sm().text_color(cx.theme().muted_foreground).child(tr(
-                    "Choose an action, then press Esc or click × to continue. Closing without a selection cancels.",
-                )));
-            }
         }
-        let selected = selected.clone();
         let sender = sender.clone();
         let heading = div()
             .when(level == PromptLevel::Critical, |v| {
@@ -95,11 +89,8 @@ fn show<T: Clone + Into<PromptButton>>(
             .title(super::dialog_drag::title(drag, heading, cx))
             .child(body)
             .on_close(move |_, _, _| {
-                if let Some(sender) = sender.take()
-                    && let Some(i) = selected.get()
-                {
-                    let _ = sender.send(i);
-                }
+                // Escape and the close icon cancel without choosing an action.
+                sender.take();
             })
     });
     receiver

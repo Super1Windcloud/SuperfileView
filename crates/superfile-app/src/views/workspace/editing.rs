@@ -891,6 +891,56 @@ mod tests {
     use gpui_kit::{AppContext, TestAppContext, px, size, test::TestWindowExt};
 
     #[gpui_kit::test]
+    fn close_draft_buttons_act_immediately_and_cancel_keeps_edits(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt;
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            crate::app::remote::init(Default::default(), cx);
+        });
+        let (handle, view) = crate::test_support::window(cx, None, |window, cx| {
+            cx.new(|cx| Workspace::new(None, window, cx))
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                v.choose_new_file_in(dir.path().into(), window, cx)
+            });
+            window.render_frame(cx);
+            window.input("unsaved draft", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        let choose = |cx: &mut TestAppContext, index: usize| {
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |v, cx| v.close_tab(0, window, cx));
+                window.click(("prompt-choice", index), cx);
+                assert!(!window.has_active_dialog(cx));
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        choose(cx, 2); // Cancel
+        assert!(cx.update(|cx| view.read(cx).has_unsaved()));
+        choose(cx, 0); // Save, then cancel the file picker
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let reader = view.read(cx).active_reader().unwrap();
+            assert!(reader.is_dirty());
+            assert_eq!(
+                reader.editor().unwrap().read(cx).value().as_ref(),
+                "unsaved draft"
+            );
+        });
+        choose(cx, 1); // Don't Save
+        assert!(cx.update(|cx| view.read(cx).readers().next().is_none()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[gpui_kit::test]
     fn autosave_mode_changes_rearm_open_dirty_editors(cx: &mut TestAppContext) {
         use crate::app::file_policy::{init, set_test_save_mode};
         use std::time::Duration;

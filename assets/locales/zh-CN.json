@@ -277,7 +277,6 @@
   "Preview": "预览",
   "JSON tree": "JSON 树",
   "CSV table": "CSV 表格",
-  "Choose an action, then press Esc or click × to continue. Closing without a selection cancels.": "选择操作后，按 Esc 或点击 × 执行。未选择操作时，关闭弹窗即可取消。",
   "Cancel": "取消",
   "OK": "确定",
   "Load All": "完整加载",

@@ -1548,7 +1548,6 @@ mod window_tests {
         cx.run_until_parked();
         cx.update_window(handles[0], |_, window, cx| {
             window.click(("prompt-choice", 1usize), cx);
-            window.click("close", cx);
         })
         .unwrap();
         cx.run_until_parked();
