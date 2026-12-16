@@ -9391,7 +9391,7 @@ dependencies = [
 
 [[package]]
 name = "superfile"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "arboard",
@@ -9426,7 +9426,7 @@ dependencies = [
 
 [[package]]
 name = "superfile-core"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "regex",
  "serde",
@@ -9434,7 +9434,7 @@ dependencies = [
 
 [[package]]
 name = "superfile-services"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "ar",
